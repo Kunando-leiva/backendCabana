@@ -1,10 +1,31 @@
 import mongoose from 'mongoose';
 import Reserva from '../models/Reserva.js';
 
+const ZONA_HORARIA = 'America/Argentina/Buenos_Aires';
+
+const fechaClaveArgentina = (valor) => {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: ZONA_HORARIA,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(new Date(valor));
+  const obtener = (tipo) => partes.find((parte) => parte.type === tipo)?.value;
+  return `${obtener('year')}-${obtener('month')}-${obtener('day')}`;
+};
+
+// Itera claves YYYY-MM-DD como fechas de calendario, sin mezclar la zona
+// horaria del servidor ni convertir los días locales a instantes UTC.
+const sumarDia = (fechaISO) => {
+  const [anio, mes, dia] = fechaISO.split('-').map(Number);
+  const fecha = new Date(Date.UTC(anio, mes - 1, dia + 1));
+  return fecha.toISOString().slice(0, 10);
+};
+
 // Devuelve fechas bloqueadas según la modalidad solicitada.
-// Para alojamiento, las noches siguen siendo [check-in, check-out).
-// Para alquiler diurno, también se bloquean los días de check-in y check-out
-// de cualquier alojamiento: no se combinan modalidades en una misma fecha.
+// Alojamiento: noches [check-in, check-out).
+// Alquiler diario: bloquea el día completo, incluso check-in/check-out
+// de un alojamiento, porque las modalidades no se combinan en una fecha.
 export const getFechasOcupadasSeguras = async (req, res) => {
   try {
     const { cabanaId, tipoReserva = 'noche' } = req.query;
@@ -23,39 +44,29 @@ export const getFechasOcupadasSeguras = async (req, res) => {
     const reservas = await Reserva.find(filtro)
       .select('fechaInicio fechaFin tipoReserva')
       .lean();
+
     const fechas = new Set();
-    const fechaArgentina = (valor) => {
-      const partes = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Argentina/Buenos_Aires',
-        year: 'numeric', month: '2-digit', day: '2-digit'
-      }).formatToParts(new Date(valor));
-      const obtener = (tipo) => partes.find((parte) => parte.type === tipo)?.value;
-      return `${obtener('year')}-${obtener('month')}-${obtener('day')}`;
-    };
 
     for (const reserva of reservas) {
       const inicio = new Date(reserva.fechaInicio);
       const fin = new Date(reserva.fechaFin);
       if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime()) || inicio > fin) continue;
 
-      const fechaInicio = fechaArgentina(inicio);
-      const fechaFin = fechaArgentina(fin);
+      const fechaInicio = fechaClaveArgentina(inicio);
+      const fechaFin = fechaClaveArgentina(fin);
 
       if (reserva.tipoReserva === 'dia') {
         fechas.add(fechaInicio);
         continue;
       }
 
-      const cursor = new Date(Date.UTC(inicio.getUTCFullYear(), inicio.getUTCMonth(), inicio.getUTCDate()));
-      const limite = Date.UTC(
-        fin.getUTCFullYear(), fin.getUTCMonth(), fin.getUTCDate()
-      );
-      // En modo día se bloquea también el checkout para impedir mezclar
-      // modalidades en esa fecha. En modo noche se conserva el criterio previo.
+      // Se itera sobre las claves de calendario de Argentina, no sobre
+      // getUTCDate()/toISOString() del instante almacenado.
       const incluirCheckout = tipoReserva === 'dia';
-      while (incluirCheckout ? cursor.getTime() <= limite : cursor.getTime() < limite) {
-        fechas.add(cursor.toISOString().slice(0, 10));
-        cursor.setUTCDate(cursor.getUTCDate() + 1);
+      for (let cursor = fechaInicio;
+        incluirCheckout ? cursor <= fechaFin : cursor < fechaFin;
+        cursor = sumarDia(cursor)) {
+        fechas.add(cursor);
       }
     }
 
