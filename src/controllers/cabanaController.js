@@ -1241,71 +1241,64 @@ export const reordenarImagenesCabana = async (req, res) => {
 
   try {
     const { id } = req.params;
-    const { imageIds } = req.body; // Array ordenado de IDs
+    const { imageIds } = req.body;
 
-    console.log('🔄 Reordenando imágenes para cabaña:', { cabanaId: id, imageIds });
-
-    if (!Array.isArray(imageIds)) {
+    if (!Array.isArray(imageIds) || imageIds.some((imageId) => !mongoose.Types.ObjectId.isValid(imageId))) {
       await session.abortTransaction();
-      return res.status(400).json({
-        success: false,
-        error: 'Se requiere un array de IDs de imágenes'
-      });
+      return res.status(400).json({ success: false, error: 'Se requiere una lista válida de IDs de imágenes.' });
     }
 
-    // Validar que todos los IDs sean válidos
-    const validImageIds = imageIds
-      .filter(imgId => mongoose.Types.ObjectId.isValid(imgId))
-      .map(imgId => new mongoose.Types.ObjectId(imgId));
-
-    if (validImageIds.length !== imageIds.length) {
+    const cabana = await Cabana.findById(id).session(session);
+    if (!cabana) {
       await session.abortTransaction();
-      return res.status(400).json({
-        success: false,
-        error: 'Algunos IDs de imagen no son válidos'
-      });
+      return res.status(404).json({ success: false, error: 'Cabaña no encontrada.' });
     }
 
-    // Actualizar cabaña con nuevo orden
-    const cabanaActualizada = await Cabana.findByIdAndUpdate(
-      id,
-      {
-        images: validImageIds,
-        imagenPrincipal: validImageIds[0] || null
-      },
-      {
-        new: true,
-        session,
-        populate: {
-          path: 'images',
-          select: 'url filename _id'
-        }
-      }
+    const requestedIds = [...new Set(imageIds.map(String))];
+    const currentIds = new Set((cabana.images || []).map((imageId) => imageId.toString()));
+    if (requestedIds.some((imageId) => !currentIds.has(imageId))) {
+      await session.abortTransaction();
+      return res.status(400).json({ success: false, error: 'La lista contiene imágenes que no pertenecen a esta cabaña.' });
+    }
+
+    const orderedIds = requestedIds.map((imageId) => new mongoose.Types.ObjectId(imageId));
+    cabana.images = orderedIds;
+    cabana.imagenPrincipal = orderedIds[0] || null;
+    await cabana.save({ session });
+
+    await Image.updateMany(
+      { _id: { $in: cabana.images, $nin: orderedIds } },
+      { $unset: { relatedCabana: '' } },
+      { session }
     );
+    if (orderedIds.length > 0) {
+      await Image.updateMany(
+        { _id: { $in: orderedIds } },
+        { $set: { relatedCabana: id } },
+        { session }
+      );
+    }
 
     await session.commitTransaction();
+    await cabana.populate({ path: 'images', select: 'url filename _id fileId' });
 
-    res.json({
+    return res.json({
       success: true,
-      message: 'Imágenes reordenadas correctamente',
+      message: 'Imágenes reordenadas correctamente.',
       data: {
         cabanaId: id,
-        images: cabanaActualizada.images.map((img, index) => ({
+        images: cabana.images.map((img, index) => ({
           _id: img._id,
-          url: img.url.startsWith('http') ? img.url : `${API_URL}${img.url}`,
+          url: img.url?.startsWith('http') ? img.url : `${API_URL}${img.url?.startsWith('/') ? '' : '/'}${img.url || ''}`,
           filename: img.filename,
           position: index
         }))
       }
     });
-
   } catch (error) {
     await session.abortTransaction();
     console.error('Error en reordenarImagenesCabana:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Error al reordenar imágenes'
-    });
+    return res.status(500).json({ success: false, error: 'Error al reordenar imágenes.' });
   } finally {
     session.endSession();
   }
