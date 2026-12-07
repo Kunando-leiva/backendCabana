@@ -138,6 +138,7 @@ export const actualizarCabana = async (req, res) => {
     const session = await mongoose.startSession();
     session.startTransaction();
     const uploadedGridFsIds = [];
+    let transactionCommitted = false;
 
     try {
         const { id } = req.params;
@@ -359,6 +360,7 @@ export const actualizarCabana = async (req, res) => {
         }
 
         await session.commitTransaction();
+        transactionCommitted = true;
 
         // 7. RESPUESTA
         const responseData = {
@@ -388,9 +390,11 @@ export const actualizarCabana = async (req, res) => {
         await session.abortTransaction();
         // GridFS no participa de la transacción MongoDB: compensar cualquier archivo
         // subido si la escritura de metadatos o la actualización de la cabaña falla.
-        for (const fileId of uploadedGridFsIds) {
-            try { await gridFSBucket.delete(fileId); }
-            catch (cleanupError) { console.error('No se pudo limpiar archivo GridFS recién subido:', fileId, cleanupError); }
+        if (!transactionCommitted) {
+            for (const fileId of uploadedGridFsIds) {
+                try { await gridFSBucket.delete(fileId); }
+                catch (cleanupError) { console.error('No se pudo limpiar archivo GridFS recién subido:', fileId, cleanupError); }
+            }
         }
         console.error('❌ Error en actualizarCabana:', error);
         res.status(400).json({ 
