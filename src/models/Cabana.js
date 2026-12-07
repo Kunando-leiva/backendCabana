@@ -48,8 +48,8 @@ const cabanaSchema = new mongoose.Schema({
       },
     alquilerDiurno: {
         habilitado: { type: Boolean, default: false },
-        horaInicio: { type: String, default: '10:00', match: /^([01]\\d|2[0-3]):[0-5]\\d$/ },
-        horaFin: { type: String, default: '20:00', match: /^([01]\\d|2[0-3]):[0-5]\\d$/ },
+        horaInicio: { type: String, default: '10:00', match: /^([01]\d|2[0-3]):[0-5]\d$/ },
+        horaFin: { type: String, default: '20:00', match: /^([01]\d|2[0-3]):[0-5]\d$/ },
         precio: { type: Number, default: 0, min: 0 }
     },
     reservaLockToken: { type: String, default: null },
