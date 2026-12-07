@@ -5,33 +5,54 @@ import Cabana from '../models/Cabana.js';
 import { crearFechaArgentina, generarResumenPrecio } from '../utils/precioCabana.js';
 
 const esFechaISOValida = (valor) => {
-  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+  if (typeof valor !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(valor)) return false;
   const fecha = new Date(`${valor}T00:00:00.000Z`);
   return !Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === valor;
 };
 
+const sumarDiaISO = (fecha) => {
+  const date = new Date(`${fecha}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + 1);
+  return date.toISOString().slice(0, 10);
+};
+
+const fechaUTC = (fecha, hora = '00:00') => new Date(`${fecha}T${hora}:00.000Z`);
+const fechaDeReserva = (valor) => new Date(valor).toISOString().slice(0, 10);
+
 export const crearSolicitudReserva = async (req, res) => {
-  const { cabanaId, fechaInicio, fechaFin, huesped } = req.body || {};
+  const {
+    cabanaId, fechaInicio, fechaFin, huesped,
+    tipoReserva = 'noche'
+  } = req.body || {};
 
   if (!mongoose.Types.ObjectId.isValid(cabanaId || '')) {
     return res.status(400).json({ success: false, error: 'La cabaña seleccionada no es válida.' });
   }
-  if (!esFechaISOValida(fechaInicio) || !esFechaISOValida(fechaFin) || fechaInicio >= fechaFin) {
-    return res.status(400).json({ success: false, error: 'Selecciona un rango de fechas válido.' });
+  if (!['dia', 'noche'].includes(tipoReserva)) {
+    return res.status(400).json({ success: false, error: 'El tipo de reserva seleccionado no es válido.' });
+  }
+  if (!esFechaISOValida(fechaInicio) || !esFechaISOValida(fechaFin)) {
+    return res.status(400).json({ success: false, error: 'Selecciona una fecha válida.' });
+  }
+  if (tipoReserva === 'noche' && fechaInicio >= fechaFin) {
+    return res.status(400).json({ success: false, error: 'La fecha de salida debe ser posterior al ingreso.' });
+  }
+  if (tipoReserva === 'dia' && fechaInicio !== fechaFin) {
+    return res.status(400).json({ success: false, error: 'El alquiler por día debe corresponder a una sola fecha.' });
   }
 
   const nombre = String(huesped?.nombre || '').trim();
-  const dni = String(huesped?.dni || '').replace(/\D/g, '');
+  const dni = String(huesped?.dni || '').replace(/\\D/g, '');
   const email = String(huesped?.email || '').trim().toLowerCase();
   const telefono = String(huesped?.telefono || '').trim();
 
   if (nombre.length < 3 || nombre.length > 100) {
     return res.status(400).json({ success: false, error: 'Ingresa tu nombre completo.' });
   }
-  if (!/^\d{7,8}$/.test(dni)) {
+  if (!/^\\d{7,8}$/.test(dni)) {
     return res.status(400).json({ success: false, error: 'El DNI debe tener 7 u 8 números.' });
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
     return res.status(400).json({ success: false, error: 'Ingresa un email válido.' });
   }
   if (telefono.length < 8 || telefono.length > 30) {
@@ -49,8 +70,6 @@ export const crearSolicitudReserva = async (req, res) => {
   let lockAdquirido = false;
 
   try {
-    // Bloqueo atómico por cabaña: evita que dos solicitudes simultáneas
-    // superen ambas la comprobación de disponibilidad.
     const cabana = await Cabana.findOneAndUpdate(
       {
         _id: cabanaId,
@@ -76,33 +95,63 @@ export const crearSolicitudReserva = async (req, res) => {
     }
     lockAdquirido = true;
 
-    const inicio = new Date(`${fechaInicio}T15:00:00.000Z`);
-    const fin = new Date(`${fechaFin}T13:00:00.000Z`);
+    let inicio;
+    let fin;
+    let precioTotal;
+    let resumen = null;
+    let horaInicio = null;
+    let horaFin = null;
 
-    const conflicto = await Reserva.findOne({
+    if (tipoReserva === 'dia') {
+      const config = cabana.alquilerDiurno || {};
+      if (!config.habilitado || !Number.isFinite(Number(config.precio)) || Number(config.precio) <= 0) {
+        return res.status(400).json({ success: false, error: 'Esta cabaña no tiene habilitado el alquiler por día.' });
+      }
+      horaInicio = config.horaInicio || '10:00';
+      horaFin = config.horaFin || '20:00';
+      if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(horaInicio) ||
+          !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(horaFin) || horaInicio >= horaFin) {
+        return res.status(500).json({ success: false, error: 'La configuración horaria de esta cabaña no es válida.' });
+      }
+      inicio = fechaUTC(fechaInicio, horaInicio);
+      fin = fechaUTC(fechaInicio, horaFin);
+      precioTotal = Number(config.precio);
+    } else {
+      inicio = fechaUTC(fechaInicio, '15:00');
+      fin = fechaUTC(fechaFin, '13:00');
+      resumen = generarResumenPrecio(crearFechaArgentina(fechaInicio), crearFechaArgentina(fechaFin));
+      if (!resumen.totalNoches || resumen.precioTotal <= 0) {
+        return res.status(400).json({ success: false, error: 'No se pudo calcular un precio válido para esas fechas.' });
+      }
+      precioTotal = resumen.precioTotal;
+    }
+
+    // Se comparan fechas de calendario para impedir mezclar alquiler diurno
+    // y alojamiento en cualquier parte del mismo día. Entre alojamientos
+    // se conserva el solapamiento horario histórico.
+    const reservasActivas = await Reserva.find({
       cabana: cabanaId,
-      estado: { $in: ['pendiente', 'confirmada'] },
-      fechaInicio: { $lt: fin },
-      fechaFin: { $gt: inicio }
-    }).select('_id fechaInicio fechaFin');
+      estado: { $in: ['pendiente', 'confirmada'] }
+    }).select('_id fechaInicio fechaFin tipoReserva');
+
+    const conflicto = reservasActivas.find((reservaExistente) => {
+      const inicioExistente = fechaDeReserva(reservaExistente.fechaInicio);
+      const finExistente = fechaDeReserva(reservaExistente.fechaFin);
+      if (tipoReserva === 'dia' || reservaExistente.tipoReserva === 'dia') {
+        return fechaInicio >= inicioExistente && fechaInicio <= finExistente;
+      }
+      return new Date(reservaExistente.fechaInicio) < fin &&
+        new Date(reservaExistente.fechaFin) > inicio;
+    });
 
     if (conflicto) {
       return res.status(409).json({
         success: false,
-        error: 'La cabaña ya tiene una reserva o solicitud para esas fechas. Selecciona otras fechas.'
+        error: 'La cabaña ya tiene una reserva o solicitud que ocupa esa fecha. Selecciona otro día o rango.'
       });
     }
 
-    const resumen = generarResumenPrecio(
-      crearFechaArgentina(fechaInicio),
-      crearFechaArgentina(fechaFin)
-    );
-
-    if (!resumen.totalNoches || resumen.precioTotal <= 0) {
-      return res.status(400).json({ success: false, error: 'No se pudo calcular un precio válido para esas fechas.' });
-    }
-
-    const partesNombre = nombre.split(/\s+/);
+    const partesNombre = nombre.split(/\\s+/);
     const apellido = partesNombre.length > 1 ? partesNombre.slice(1).join(' ') : '';
 
     const reserva = await Reserva.create({
@@ -110,7 +159,10 @@ export const crearSolicitudReserva = async (req, res) => {
       dni,
       fechaInicio: inicio,
       fechaFin: fin,
-      precioTotal: resumen.precioTotal,
+      tipoReserva,
+      horaInicio,
+      horaFin,
+      precioTotal,
       estado: 'pendiente',
       origen: 'web',
       huesped: {
@@ -127,15 +179,7 @@ export const crearSolicitudReserva = async (req, res) => {
 
     await Cabana.updateOne(
       { _id: cabanaId },
-      {
-        $push: {
-          fechasReservadas: {
-            fechaInicio: inicio,
-            fechaFin: fin,
-            reservaId: reserva._id
-          }
-        }
-      }
+      { $push: { fechasReservadas: { fechaInicio: inicio, fechaFin: fin, reservaId: reserva._id } } }
     );
 
     return res.status(201).json({
@@ -144,13 +188,18 @@ export const crearSolicitudReserva = async (req, res) => {
       data: {
         _id: reserva._id,
         estado: reserva.estado,
+        tipoReserva,
         fechaInicio,
         fechaFin,
-        precioTotal: resumen.precioTotal,
-        precioTotalFormateado: resumen.precioTotalFormateado,
-        totalNoches: resumen.totalNoches,
-        desglose: resumen.desgloseCompleto,
-        cuentaPorTipo: resumen.desglosePorTipo,
+        horaInicio,
+        horaFin,
+        precioTotal,
+        precioTotalFormateado: new Intl.NumberFormat('es-AR', {
+          style: 'currency', currency: 'ARS', maximumFractionDigits: 0
+        }).format(precioTotal),
+        totalNoches: resumen?.totalNoches || 0,
+        desglose: resumen?.desgloseCompleto || [],
+        cuentaPorTipo: resumen?.desglosePorTipo || [],
         cabana: { _id: cabana._id, nombre: cabana.nombre }
       }
     });
