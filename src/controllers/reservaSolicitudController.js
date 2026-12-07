@@ -5,7 +5,7 @@ import Cabana from '../models/Cabana.js';
 import { crearFechaArgentina, generarResumenPrecio } from '../utils/precioCabana.js';
 
 const esFechaISOValida = (valor) => {
-  if (typeof valor !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(valor)) return false;
+  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
   const fecha = new Date(`${valor}T00:00:00.000Z`);
   return !Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === valor;
 };
@@ -21,17 +21,17 @@ export const crearSolicitudReserva = async (req, res) => {
   }
 
   const nombre = String(huesped?.nombre || '').trim();
-  const dni = String(huesped?.dni || '').replace(/\\D/g, '');
+  const dni = String(huesped?.dni || '').replace(/\D/g, '');
   const email = String(huesped?.email || '').trim().toLowerCase();
   const telefono = String(huesped?.telefono || '').trim();
 
   if (nombre.length < 3 || nombre.length > 100) {
     return res.status(400).json({ success: false, error: 'Ingresa tu nombre completo.' });
   }
-  if (!/^\\d{7,8}$/.test(dni)) {
+  if (!/^\d{7,8}$/.test(dni)) {
     return res.status(400).json({ success: false, error: 'El DNI debe tener 7 u 8 números.' });
   }
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ success: false, error: 'Ingresa un email válido.' });
   }
   if (telefono.length < 8 || telefono.length > 30) {
@@ -102,7 +102,7 @@ export const crearSolicitudReserva = async (req, res) => {
       return res.status(400).json({ success: false, error: 'No se pudo calcular un precio válido para esas fechas.' });
     }
 
-    const partesNombre = nombre.split(/\\s+/);
+    const partesNombre = nombre.split(/\s+/);
     const apellido = partesNombre.length > 1 ? partesNombre.slice(1).join(' ') : '';
 
     const reserva = await Reserva.create({
