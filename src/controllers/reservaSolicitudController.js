@@ -149,6 +149,8 @@ export const crearSolicitudReserva = async (req, res) => {
         precioTotal: resumen.precioTotal,
         precioTotalFormateado: resumen.precioTotalFormateado,
         totalNoches: resumen.totalNoches,
+        desglose: resumen.desgloseCompleto,
+        cuentaPorTipo: resumen.desglosePorTipo,
         cabana: { _id: cabana._id, nombre: cabana.nombre }
       }
     });
