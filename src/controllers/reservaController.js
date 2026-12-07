@@ -252,7 +252,7 @@ export const actualizarReserva = async (req, res) => {
   const reservaId = req.params.id;
   const { fechaInicio, fechaFin, estado, huesped, cabana } = req.body || {};
   const esFechaISO = (valor) => {
-    if (typeof valor !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(valor)) return false;
+    if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
     const parsed = new Date(`${valor}T00:00:00.000Z`);
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === valor;
   };
@@ -313,7 +313,7 @@ export const actualizarReserva = async (req, res) => {
       }
       horaInicio = config.horaInicio || '10:00';
       horaFin = config.horaFin || '20:00';
-      const horaValida = (hora) => typeof hora === 'string' && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(hora);
+      const horaValida = (hora) => typeof hora === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora);
       if (!horaValida(horaInicio) || !horaValida(horaFin) || horaInicio >= horaFin) {
         return res.status(400).json({ success: false, error: 'El horario de alquiler diario de la cabaña no es válido.' });
       }
