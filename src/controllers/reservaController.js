@@ -249,96 +249,175 @@ export const crearReservaAdmin = async (req, res) => {
 };
 
 export const actualizarReserva = async (req, res) => {
+  const reservaId = req.params.id;
+  const { fechaInicio, fechaFin, estado, huesped, cabana } = req.body || {};
+  const esFechaISO = (valor) => {
+    if (typeof valor !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(valor)) return false;
+    const parsed = new Date(`${valor}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === valor;
+  };
+  const fechaDesdeISO = (fecha, hora) => new Date(`${fecha}T${hora}:00.000-03:00`);
+
+  let lockToken = null;
+  let lockCabanaId = null;
+
   try {
-    const { fechaInicio, fechaFin, estado, huesped, cabana } = req.body;
-    
-    console.log('✏️ actualizarReserva - ID:', req.params.id);
-    
-    const reservaActual = await Reserva.findById(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(reservaId)) {
+      return res.status(400).json({ success: false, error: 'ID de reserva inválido.' });
+    }
+
+    const reservaActual = await Reserva.findById(reservaId);
     if (!reservaActual) {
-      return res.status(404).json({ error: "Reserva no encontrada" });
+      return res.status(404).json({ success: false, error: 'Reserva no encontrada.' });
     }
-    
+
     const cabanaId = cabana || reservaActual.cabana.toString();
-    let nuevaFechaInicio = fechaInicio ? new Date(fechaInicio) : reservaActual.fechaInicio;
-    let nuevaFechaFin = fechaFin ? new Date(fechaFin) : reservaActual.fechaFin;
-    let configAlquilerDiurno = null;
-    if (reservaActual.tipoReserva === 'dia' && (fechaInicio || fechaFin || cabana)) {
-      const cabanaDestino = await Cabana.findById(cabanaId);
-      if (!cabanaDestino?.alquilerDiurno?.habilitado) {
-        return res.status(400).json({ success: false, error: 'La cabaña seleccionada no tiene habilitado el alquiler por día.' });
-      }
-      configAlquilerDiurno = cabanaDestino.alquilerDiurno;
-      const fechaDia = (fechaInicio ? new Date(fechaInicio) : reservaActual.fechaInicio).toISOString().slice(0, 10);
-      nuevaFechaInicio = new Date(`${fechaDia}T${configAlquilerDiurno.horaInicio}:00.000-03:00`);
-      nuevaFechaFin = new Date(`${fechaDia}T${configAlquilerDiurno.horaFin}:00.000-03:00`);
+    if (!mongoose.Types.ObjectId.isValid(cabanaId)) {
+      return res.status(400).json({ success: false, error: 'La cabaña seleccionada no es válida.' });
     }
-    
-    
-    if (cabana || fechaInicio || fechaFin) {
+
+    const cabanaDestino = await Cabana.findById(cabanaId);
+    if (!cabanaDestino) {
+      return res.status(404).json({ success: false, error: 'Cabaña no encontrada.' });
+    }
+
+    const fechaOriginalInicio = fechaClaveArgentina(reservaActual.fechaInicio);
+    const fechaOriginalFin = fechaClaveArgentina(reservaActual.fechaFin);
+    const diaUnico = reservaActual.tipoReserva === 'dia';
+
+    const inicioISO = fechaInicio === undefined ? fechaOriginalInicio : fechaInicio;
+    const finISO = diaUnico
+      ? inicioISO
+      : (fechaFin === undefined ? fechaOriginalFin : fechaFin);
+
+    if (!esFechaISO(inicioISO) || !esFechaISO(finISO)) {
+      return res.status(400).json({ success: false, error: 'Selecciona fechas válidas.' });
+    }
+    if (diaUnico && fechaFin !== undefined && fechaFin !== inicioISO) {
+      return res.status(400).json({ success: false, error: 'El alquiler por día debe corresponder a una sola fecha.' });
+    }
+    if (!diaUnico && inicioISO >= finISO) {
+      return res.status(400).json({ success: false, error: 'La salida debe ser posterior al ingreso.' });
+    }
+
+    let nuevaFechaInicio;
+    let nuevaFechaFin;
+    let nuevoPrecioTotal = reservaActual.precioTotal;
+    let horaInicio = reservaActual.horaInicio || null;
+    let horaFin = reservaActual.horaFin || null;
+
+    if (diaUnico) {
+      const config = cabanaDestino.alquilerDiurno || {};
+      if (!config.habilitado || !Number.isFinite(Number(config.precio)) || Number(config.precio) <= 0) {
+        return res.status(400).json({ success: false, error: 'La cabaña seleccionada no tiene habilitado un alquiler diario con tarifa válida.' });
+      }
+      horaInicio = config.horaInicio || '10:00';
+      horaFin = config.horaFin || '20:00';
+      const horaValida = (hora) => typeof hora === 'string' && /^([01]\\d|2[0-3]):[0-5]\\d$/.test(hora);
+      if (!horaValida(horaInicio) || !horaValida(horaFin) || horaInicio >= horaFin) {
+        return res.status(400).json({ success: false, error: 'El horario de alquiler diario de la cabaña no es válido.' });
+      }
+      nuevaFechaInicio = fechaDesdeISO(inicioISO, horaInicio);
+      nuevaFechaFin = fechaDesdeISO(inicioISO, horaFin);
+      nuevoPrecioTotal = Number(config.precio);
+    } else {
+      nuevaFechaInicio = fechaDesdeISO(inicioISO, '12:00');
+      nuevaFechaFin = fechaDesdeISO(finISO, '10:00');
+      if (fechaInicio !== undefined || fechaFin !== undefined) {
+        const resumen = generarResumenPrecio(crearFechaArgentina(inicioISO), crearFechaArgentina(finISO));
+        if (!resumen?.totalNoches || !Number.isFinite(resumen.precioTotal) || resumen.precioTotal <= 0) {
+          return res.status(400).json({ success: false, error: 'No se pudo calcular un precio válido para esas fechas.' });
+        }
+        nuevoPrecioTotal = resumen.precioTotal;
+      }
+      horaInicio = null;
+      horaFin = null;
+    }
+
+    const nuevoEstado = estado === undefined ? reservaActual.estado : estado;
+    if (!['pendiente', 'confirmada', 'cancelada'].includes(nuevoEstado)) {
+      return res.status(400).json({ success: false, error: 'El estado de la reserva no es válido.' });
+    }
+
+    // Bloqueo atómico por cabaña para evitar dos modificaciones simultáneas.
+    lockToken = randomUUID();
+    lockCabanaId = cabanaId;
+    const ahora = new Date();
+    const cabanaBloqueada = await Cabana.findOneAndUpdate(
+      {
+        _id: cabanaId,
+        $or: [
+          { reservaLockUntil: { $exists: false } },
+          { reservaLockUntil: null },
+          { reservaLockUntil: { $lt: ahora } }
+        ]
+      },
+      { $set: { reservaLockToken: lockToken, reservaLockUntil: new Date(ahora.getTime() + 30000) } },
+      { new: true }
+    );
+    if (!cabanaBloqueada) {
+      return res.status(409).json({ success: false, error: 'La cabaña está procesando otra reserva. Intenta nuevamente.' });
+    }
+
+    if (nuevoEstado !== 'cancelada') {
       const reservasOtras = await Reserva.find({
         cabana: cabanaId,
-        _id: { $ne: req.params.id },
+        _id: { $ne: reservaId },
         estado: { $in: ['pendiente', 'confirmada'] }
       }).select('fechaInicio fechaFin tipoReserva');
-      const inicioNuevo = fechaClaveArgentina(nuevaFechaInicio);
-      const finNuevo = fechaClaveArgentina(nuevaFechaFin);
-      const existeOtraReserva = reservasOtras.find((otra) => {
+
+      const conflicto = reservasOtras.find((otra) => {
         const inicioOtra = fechaClaveArgentina(otra.fechaInicio);
         const finOtra = fechaClaveArgentina(otra.fechaFin);
-        if (reservaActual.tipoReserva === 'dia') {
+        if (diaUnico) {
           return otra.tipoReserva === 'dia'
-            ? inicioNuevo === inicioOtra
-            : inicioNuevo >= inicioOtra && inicioNuevo <= finOtra;
+            ? inicioISO === inicioOtra
+            : inicioISO >= inicioOtra && inicioISO <= finOtra;
         }
         if (otra.tipoReserva === 'dia') {
-          return inicioOtra >= inicioNuevo && inicioOtra <= finNuevo;
+          return inicioOtra >= inicioISO && inicioOtra <= finISO;
         }
         return new Date(otra.fechaInicio) < nuevaFechaFin &&
           new Date(otra.fechaFin) > nuevaFechaInicio;
       });
 
-      if (existeOtraReserva) {
-        return res.status(400).json({
-          success: false,
-          error: "La cabaña ya está reservada en esas fechas"
-        });
+      if (conflicto) {
+        return res.status(409).json({ success: false, error: 'La cabaña ya tiene otra reserva que ocupa esa fecha o rango.' });
       }
     }
 
-    let nuevoPrecioTotal = reservaActual.precioTotal;
-    if (reservaActual.tipoReserva === 'dia' && configAlquilerDiurno) {
-      nuevoPrecioTotal = Number(configAlquilerDiurno.precio);
-    } else if (fechaInicio || fechaFin) {
-      nuevoPrecioTotal = calcularPrecioTotal(nuevaFechaInicio, nuevaFechaFin);
-    }
-    console.log('💰 Precio actualizado:', nuevoPrecioTotal);
+    const actualizacion = {
+      fechaInicio: nuevaFechaInicio,
+      fechaFin: nuevaFechaFin,
+      estado: nuevoEstado,
+      cabana: cabanaId,
+      precioTotal: nuevoPrecioTotal,
+      horaInicio,
+      horaFin
+    };
+    if (huesped !== undefined) actualizacion.huesped = huesped;
 
     const reservaActualizada = await Reserva.findByIdAndUpdate(
-      req.params.id,
-      { 
-        fechaInicio: nuevaFechaInicio,
-        fechaFin: nuevaFechaFin,
-        estado, 
-        huesped, 
-        cabana: cabanaId,
-        precioTotal: nuevoPrecioTotal,
-        horaInicio: configAlquilerDiurno?.horaInicio ?? reservaActual.horaInicio,
-        horaFin: configAlquilerDiurno?.horaFin ?? reservaActual.horaFin
-      },
+      reservaId,
+      { $set: actualizacion },
       { new: true, runValidators: true }
     ).populate('cabana usuario');
 
-    res.status(200).json({ 
-      success: true, 
-      data: reservaActualizada 
-    });
+    return res.status(200).json({ success: true, data: reservaActualizada });
   } catch (error) {
     console.error('Error en actualizarReserva:', error);
-    res.status(400).json({ 
+    return res.status(error.name === 'ValidationError' ? 400 : 500).json({
       success: false,
-      error: error.message 
+      error: error.name === 'ValidationError' ? error.message : 'No se pudo actualizar la reserva.',
+      details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
+  } finally {
+    if (lockToken && lockCabanaId) {
+      await Cabana.updateOne(
+        { _id: lockCabanaId, reservaLockToken: lockToken },
+        { $unset: { reservaLockToken: 1, reservaLockUntil: 1 } }
+      ).catch((error) => console.error('No se pudo liberar el bloqueo al actualizar reserva:', error));
+    }
   }
 };
 
