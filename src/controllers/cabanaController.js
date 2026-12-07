@@ -137,6 +137,7 @@ export const crearCabana = async (req, res) => {
 export const actualizarCabana = async (req, res) => {
     const session = await mongoose.startSession();
     session.startTransaction();
+    const uploadedGridFsIds = [];
 
     try {
         const { id } = req.params;
@@ -224,6 +225,26 @@ export const actualizarCabana = async (req, res) => {
         // Los archivos que se quitan de la cabaña quedan disponibles en la galería.
         const imagenesEliminadas = [];
 
+        // Las subidas se ejecutan después de validar todas las referencias existentes.
+
+        // 4. CONSTRUIR ARRAY FINAL - ¡¡ESTA ES LA CORRECCIÓN!!
+        console.log('🔍 Estado actual de la cabaña:', {
+            imagenesActuales: cabanaActual.images.length,
+            imagesToKeepRecibidos: imagesToKeepArray.length,
+            nuevasImagenes: nuevasImagenesIds.length
+        });
+
+        // Solo permitir conservar imágenes que ya pertenecen a esta cabaña.
+        if (!Array.isArray(imagesToKeepArray) || imagesToKeepArray.some(imgId => !mongoose.Types.ObjectId.isValid(imgId))) {
+            throw new Error('La lista de imágenes a conservar no es válida.');
+        }
+        const idsActuales = new Set(cabanaActual.images.map(img => img.toString()));
+        const idsSolicitados = [...new Set(imagesToKeepArray.map(String))];
+        if (idsSolicitados.some(imgId => !idsActuales.has(imgId))) {
+            throw new Error('Se intentó conservar una imagen que no pertenece a esta cabaña.');
+        }
+        const imagenesConservadas = idsSolicitados.map(imgId => new mongoose.Types.ObjectId(imgId));
+
         // 3. SUBIR NUEVAS IMÁGENES
         const nuevasImagenesIds = [];
         for (const file of newFiles) {
@@ -243,6 +264,8 @@ export const actualizarCabana = async (req, res) => {
                 uploadStream.end(file.buffer);
             });
 
+            uploadedGridFsIds.push(fileId);
+
             const newImage = new Image({
                 fileId,
                 filename: file.originalname,
@@ -259,24 +282,6 @@ export const actualizarCabana = async (req, res) => {
             nuevasImagenesIds.push(savedImage._id);
             console.log(`🆕 Nueva imagen subida: ${savedImage._id}`);
         }
-
-        // 4. CONSTRUIR ARRAY FINAL - ¡¡ESTA ES LA CORRECCIÓN!!
-        console.log('🔍 Estado actual de la cabaña:', {
-            imagenesActuales: cabanaActual.images.length,
-            imagesToKeepRecibidos: imagesToKeepArray.length,
-            nuevasImagenes: nuevasImagenesIds.length
-        });
-
-        // Solo permitir conservar imágenes que ya pertenecen a esta cabaña.
-        if (!Array.isArray(imagesToKeepArray) || imagesToKeepArray.some(imgId => !mongoose.Types.ObjectId.isValid(imgId))) {
-            throw new Error('La lista de imágenes a conservar no es válida.');
-        }
-        const idsActuales = new Set(cabanaActual.images.map(img => img.toString()));
-        const idsSolicitados = [...new Set(imagesToKeepArray.map(String))];
-        if (idsSolicitados.some(imgId => !idsActuales.has(imgId))) {
-            throw new Error('Se intentó conservar una imagen que no pertenece a esta cabaña.');
-        }
-        const imagenesConservadas = idsSolicitados.map(imgId => new mongoose.Types.ObjectId(imgId));
 
         // Combinar: imágenes conservadas + nuevas imágenes
         const imagenesFinales = [...imagenesConservadas, ...nuevasImagenesIds];
@@ -381,6 +386,12 @@ export const actualizarCabana = async (req, res) => {
         
     } catch (error) {
         await session.abortTransaction();
+        // GridFS no participa de la transacción MongoDB: compensar cualquier archivo
+        // subido si la escritura de metadatos o la actualización de la cabaña falla.
+        for (const fileId of uploadedGridFsIds) {
+            try { await gridFSBucket.delete(fileId); }
+            catch (cleanupError) { console.error('No se pudo limpiar archivo GridFS recién subido:', fileId, cleanupError); }
+        }
         console.error('❌ Error en actualizarCabana:', error);
         res.status(400).json({ 
             success: false,
