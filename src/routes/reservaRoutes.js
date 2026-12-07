@@ -7,12 +7,12 @@ import {
   crearReservaAdmin,
   obtenerReservaById, 
   obtenerReservasAdmin, 
-  getFechasOcupadas,
   calcularPrecioReserva,
   getCabanasDisponibles,
   
 } from '../controllers/reservaController.js';
 import { getCabanasDisponiblesV2 } from '../controllers/getCabanasDisponiblesV2.js';
+import { getFechasOcupadasSeguras } from '../controllers/reservasDisponibilidadController.js';
 import { auth, isAdmin } from '../middlewares/auth.js';
 import Reserva from '../models/Reserva.js';
 
@@ -50,7 +50,7 @@ router.get('/disponibles', getCabanasDisponibles);
 
 
 // Endpoint para fechas ocupadas
-router.get('/ocupadas', getFechasOcupadas);
+router.get('/ocupadas', getFechasOcupadasSeguras);
 
 // En tu archivo de rutas (ej: routes/reservas.js)
 router.get('/disponibles-v2', getCabanasDisponiblesV2);
