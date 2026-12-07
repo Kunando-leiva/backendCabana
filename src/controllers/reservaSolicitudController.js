@@ -16,8 +16,15 @@ const sumarDiaISO = (fecha) => {
   return date.toISOString().slice(0, 10);
 };
 
-const fechaUTC = (fecha, hora = '00:00') => new Date(`${fecha}T${hora}:00.000Z`);
-const fechaDeReserva = (valor) => new Date(valor).toISOString().slice(0, 10);
+const fechaArgentina = (fecha, hora = '00:00') => new Date(`${fecha}T${hora}:00.000-03:00`);
+const fechaDeReserva = (valor) => {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date(valor));
+  const obtener = (tipo) => partes.find((parte) => parte.type === tipo)?.value;
+  return `${obtener('year')}-${obtener('month')}-${obtener('day')}`;
+};
 
 export const crearSolicitudReserva = async (req, res) => {
   const {
@@ -113,12 +120,12 @@ export const crearSolicitudReserva = async (req, res) => {
           !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(horaFin) || horaInicio >= horaFin) {
         return res.status(500).json({ success: false, error: 'La configuración horaria de esta cabaña no es válida.' });
       }
-      inicio = fechaUTC(fechaInicio, horaInicio);
-      fin = fechaUTC(fechaInicio, horaFin);
+      inicio = fechaArgentina(fechaInicio, horaInicio);
+      fin = fechaArgentina(fechaInicio, horaFin);
       precioTotal = Number(config.precio);
     } else {
-      inicio = fechaUTC(fechaInicio, '15:00');
-      fin = fechaUTC(fechaFin, '13:00');
+      inicio = fechaArgentina(fechaInicio, '12:00');
+      fin = fechaArgentina(fechaFin, '10:00');
       resumen = generarResumenPrecio(crearFechaArgentina(fechaInicio), crearFechaArgentina(fechaFin));
       if (!resumen.totalNoches || resumen.precioTotal <= 0) {
         return res.status(400).json({ success: false, error: 'No se pudo calcular un precio válido para esas fechas.' });
@@ -138,7 +145,9 @@ export const crearSolicitudReserva = async (req, res) => {
       const inicioExistente = fechaDeReserva(reservaExistente.fechaInicio);
       const finExistente = fechaDeReserva(reservaExistente.fechaFin);
       if (tipoReserva === 'dia') {
-        return fechaInicio >= inicioExistente && fechaInicio <= finExistente;
+        return reservaExistente.tipoReserva === 'dia'
+          ? fechaInicio === inicioExistente
+          : fechaInicio >= inicioExistente && fechaInicio <= finExistente;
       }
       if (reservaExistente.tipoReserva === 'dia') {
         return inicioExistente >= fechaInicio && inicioExistente <= fechaFin;
