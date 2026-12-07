@@ -1262,11 +1262,19 @@ export const reordenarImagenesCabana = async (req, res) => {
       return res.status(404).json({ success: false, error: 'Cabaña no encontrada.' });
     }
 
-    const requestedIds = [...new Set(imageIds.map(String))];
-    const currentIds = new Set((cabana.images || []).map((imageId) => imageId.toString()));
-    if (requestedIds.some((imageId) => !currentIds.has(imageId))) {
+    const requestedIds = imageIds.map(String);
+    const currentIds = (cabana.images || []).map((imageId) => imageId.toString());
+    const currentSet = new Set(currentIds);
+    if (
+      new Set(requestedIds).size !== requestedIds.length ||
+      requestedIds.length !== currentIds.length ||
+      requestedIds.some((imageId) => !currentSet.has(imageId))
+    ) {
       await session.abortTransaction();
-      return res.status(400).json({ success: false, error: 'La lista contiene imágenes que no pertenecen a esta cabaña.' });
+      return res.status(400).json({
+        success: false,
+        error: 'El orden debe incluir exactamente una vez todas las imágenes actualmente asociadas a esta cabaña.'
+      });
     }
 
     const imagenesOriginalesIds = [...cabana.images];
