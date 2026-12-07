@@ -24,14 +24,22 @@ export const getFechasOcupadasSeguras = async (req, res) => {
       .select('fechaInicio fechaFin tipoReserva')
       .lean();
     const fechas = new Set();
+    const fechaArgentina = (valor) => {
+      const partes = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Argentina/Buenos_Aires',
+        year: 'numeric', month: '2-digit', day: '2-digit'
+      }).formatToParts(new Date(valor));
+      const obtener = (tipo) => partes.find((parte) => parte.type === tipo)?.value;
+      return `${obtener('year')}-${obtener('month')}-${obtener('day')}`;
+    };
 
     for (const reserva of reservas) {
       const inicio = new Date(reserva.fechaInicio);
       const fin = new Date(reserva.fechaFin);
       if (Number.isNaN(inicio.getTime()) || Number.isNaN(fin.getTime()) || inicio > fin) continue;
 
-      const fechaInicio = inicio.toISOString().slice(0, 10);
-      const fechaFin = fin.toISOString().slice(0, 10);
+      const fechaInicio = fechaArgentina(inicio);
+      const fechaFin = fechaArgentina(fin);
 
       if (reserva.tipoReserva === 'dia') {
         fechas.add(fechaInicio);
