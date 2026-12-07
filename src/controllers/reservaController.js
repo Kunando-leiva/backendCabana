@@ -324,21 +324,31 @@ export const actualizarReserva = async (req, res) => {
     const cabanaId = cabana || reservaActual.cabana.toString();
     
     if (cabana || fechaInicio || fechaFin) {
-      const existeOtraReserva = await Reserva.findOne({
+      const reservasOtras = await Reserva.find({
         cabana: cabanaId,
         _id: { $ne: req.params.id },
-        $or: [
-          { 
-            fechaInicio: { $lt: nuevaFechaFin }, 
-            fechaFin: { $gt: nuevaFechaInicio } 
-          }
-        ]
+        estado: { $in: ['pendiente', 'confirmada'] }
+      }).select('fechaInicio fechaFin tipoReserva');
+      const claveFecha = (fecha) => new Date(fecha).toISOString().slice(0, 10);
+      const inicioNuevo = claveFecha(nuevaFechaInicio);
+      const finNuevo = claveFecha(nuevaFechaFin);
+      const existeOtraReserva = reservasOtras.find((otra) => {
+        const inicioOtra = claveFecha(otra.fechaInicio);
+        const finOtra = claveFecha(otra.fechaFin);
+        if (reservaActual.tipoReserva === 'dia') {
+          return inicioNuevo >= inicioOtra && inicioNuevo <= finOtra;
+        }
+        if (otra.tipoReserva === 'dia') {
+          return inicioOtra >= inicioNuevo && inicioOtra <= finNuevo;
+        }
+        return new Date(otra.fechaInicio) < nuevaFechaFin &&
+          new Date(otra.fechaFin) > nuevaFechaInicio;
       });
-      
+
       if (existeOtraReserva) {
-        return res.status(400).json({ 
+        return res.status(400).json({
           success: false,
-          error: "La cabaña ya está reservada en esas fechas" 
+          error: "La cabaña ya está reservada en esas fechas"
         });
       }
     }
