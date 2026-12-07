@@ -324,18 +324,35 @@ export const actualizarCabana = async (req, res) => {
 
         console.log('🔄 Actualizando cabaña con:', updateData);
 
-        const cabanaActualizada = await Cabana.findByIdAndUpdate(
-            id,
-            updateData,
-            { 
-                new: true, 
-                session,
-                populate: {
-                    path: 'images',
-                    select: 'url filename _id fileId'
-                }
-            }
-        );
+        // Persistir sobre el documento cargado dentro de la transacción.
+        // Esto evita depender del casting de objetos anidados en findByIdAndUpdate.
+        cabanaActual.set(updateData);
+        cabanaActual.markModified('alquilerDiurno');
+        const cabanaActualizada = await cabanaActual.save({ session });
+
+        // Leer las imágenes pobladas después de guardar, para construir la respuesta.
+        await cabanaActualizada.populate({
+            path: 'images',
+            select: 'url filename _id fileId'
+        });
+
+        // Verificar explícitamente que Mongo/Mongoose conservaron la configuración.
+        const alquilerGuardado = cabanaActualizada.alquilerDiurno;
+        const alquilerEsperado = updateData.alquilerDiurno;
+        if (
+            !alquilerGuardado ||
+            alquilerGuardado.habilitado !== alquilerEsperado.habilitado ||
+            alquilerGuardado.horaInicio !== alquilerEsperado.horaInicio ||
+            alquilerGuardado.horaFin !== alquilerEsperado.horaFin ||
+            Number(alquilerGuardado.precio) !== Number(alquilerEsperado.precio)
+        ) {
+            throw new Error('No se pudo verificar la persistencia de la configuración de alquiler por día.');
+        }
+
+        console.log('✅ Alquiler diario persistido y verificado:', {
+            cabanaId: id,
+            ...alquilerGuardado.toObject()
+        });
 
         // 6. ACTUALIZAR REFERENCIAS
         if (imagenesConservadas.length > 0) {
