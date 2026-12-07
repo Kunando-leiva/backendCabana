@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test:reservas-diarias": "node scripts/probar-reservas-diarias.mjs"
   },
   "keywords": [],
   "author": "",
