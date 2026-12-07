@@ -172,8 +172,7 @@ export const actualizarCabana = async (req, res) => {
                     imagesToKeepArray = Object.values(req.body.imagesToKeep);
                 }
             } catch (e) {
-                console.warn('⚠️ Error parseando imagesToKeep:', e.message);
-                imagesToKeepArray = [];
+                throw new Error('El listado de imágenes a conservar tiene un formato inválido.');
             }
         }
 
