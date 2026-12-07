@@ -28,9 +28,9 @@ const cabanaSchema = new mongoose.Schema({
         default: [],
         validate: {
             validator: function(servicios) {
-                return servicios.length <= 20; // Máximo 20 servicios
+                return servicios.length <= 50; // Máximo 50 servicios
             },
-            message: 'No se pueden asignar más de 20 servicios'
+            message: 'No se pueden asignar más de 50 servicios'
         }
     },
     images: {
