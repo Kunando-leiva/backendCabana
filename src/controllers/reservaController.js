@@ -318,8 +318,19 @@ export const actualizarReserva = async (req, res) => {
       return res.status(404).json({ error: "Reserva no encontrada" });
     }
     
-    const nuevaFechaInicio = fechaInicio ? new Date(fechaInicio) : reservaActual.fechaInicio;
-    const nuevaFechaFin = fechaFin ? new Date(fechaFin) : reservaActual.fechaFin;
+    let nuevaFechaInicio = fechaInicio ? new Date(fechaInicio) : reservaActual.fechaInicio;
+    let nuevaFechaFin = fechaFin ? new Date(fechaFin) : reservaActual.fechaFin;
+    let configAlquilerDiurno = null;
+    if (reservaActual.tipoReserva === 'dia' && (fechaInicio || fechaFin || cabana)) {
+      const cabanaDestino = await Cabana.findById(cabanaId);
+      if (!cabanaDestino?.alquilerDiurno?.habilitado) {
+        return res.status(400).json({ success: false, error: 'La cabaña seleccionada no tiene habilitado el alquiler por día.' });
+      }
+      configAlquilerDiurno = cabanaDestino.alquilerDiurno;
+      const fechaDia = (fechaInicio ? new Date(fechaInicio) : reservaActual.fechaInicio).toISOString().slice(0, 10);
+      nuevaFechaInicio = new Date(`${fechaDia}T${configAlquilerDiurno.horaInicio}:00.000Z`);
+      nuevaFechaFin = new Date(`${fechaDia}T${configAlquilerDiurno.horaFin}:00.000Z`);
+    }
     
     const cabanaId = cabana || reservaActual.cabana.toString();
     
@@ -354,10 +365,12 @@ export const actualizarReserva = async (req, res) => {
     }
 
     let nuevoPrecioTotal = reservaActual.precioTotal;
-    if (fechaInicio || fechaFin) {
+    if (reservaActual.tipoReserva === 'dia' && configAlquilerDiurno) {
+      nuevoPrecioTotal = Number(configAlquilerDiurno.precio);
+    } else if (fechaInicio || fechaFin) {
       nuevoPrecioTotal = calcularPrecioTotal(nuevaFechaInicio, nuevaFechaFin);
-      console.log('💰 Precio actualizado:', nuevoPrecioTotal);
     }
+    console.log('💰 Precio actualizado:', nuevoPrecioTotal);
 
     const reservaActualizada = await Reserva.findByIdAndUpdate(
       req.params.id,
@@ -367,7 +380,9 @@ export const actualizarReserva = async (req, res) => {
         estado, 
         huesped, 
         cabana: cabanaId,
-        precioTotal: nuevoPrecioTotal
+        precioTotal: nuevoPrecioTotal,
+        horaInicio: configAlquilerDiurno?.horaInicio ?? reservaActual.horaInicio,
+        horaFin: configAlquilerDiurno?.horaFin ?? reservaActual.horaFin
       },
       { new: true, runValidators: true }
     ).populate('cabana usuario');
