@@ -5,15 +5,9 @@ import Cabana from '../models/Cabana.js';
 import { crearFechaArgentina, generarResumenPrecio } from '../utils/precioCabana.js';
 
 const esFechaISOValida = (valor) => {
-  if (typeof valor !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(valor)) return false;
+  if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
   const fecha = new Date(`${valor}T00:00:00.000Z`);
   return !Number.isNaN(fecha.getTime()) && fecha.toISOString().slice(0, 10) === valor;
-};
-
-const sumarDiaISO = (fecha) => {
-  const date = new Date(`${fecha}T00:00:00.000Z`);
-  date.setUTCDate(date.getUTCDate() + 1);
-  return date.toISOString().slice(0, 10);
 };
 
 const fechaArgentina = (fecha, hora = '00:00') => new Date(`${fecha}T${hora}:00.000-03:00`);
@@ -49,17 +43,17 @@ export const crearSolicitudReserva = async (req, res) => {
   }
 
   const nombre = String(huesped?.nombre || '').trim();
-  const dni = String(huesped?.dni || '').replace(/\\D/g, '');
+  const dni = String(huesped?.dni || '').replace(/\D/g, '');
   const email = String(huesped?.email || '').trim().toLowerCase();
   const telefono = String(huesped?.telefono || '').trim();
 
   if (nombre.length < 3 || nombre.length > 100) {
     return res.status(400).json({ success: false, error: 'Ingresa tu nombre completo.' });
   }
-  if (!/^\\d{7,8}$/.test(dni)) {
+  if (!/^\d{7,8}$/.test(dni)) {
     return res.status(400).json({ success: false, error: 'El DNI debe tener 7 u 8 números.' });
   }
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return res.status(400).json({ success: false, error: 'Ingresa un email válido.' });
   }
   if (telefono.length < 8 || telefono.length > 30) {
@@ -116,8 +110,8 @@ export const crearSolicitudReserva = async (req, res) => {
       }
       horaInicio = config.horaInicio || '10:00';
       horaFin = config.horaFin || '20:00';
-      if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(horaInicio) ||
-          !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(horaFin) || horaInicio >= horaFin) {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(horaInicio) ||
+          !/^([01]\d|2[0-3]):[0-5]\d$/.test(horaFin) || horaInicio >= horaFin) {
         return res.status(500).json({ success: false, error: 'La configuración horaria de esta cabaña no es válida.' });
       }
       inicio = fechaArgentina(fechaInicio, horaInicio);
@@ -163,7 +157,7 @@ export const crearSolicitudReserva = async (req, res) => {
       });
     }
 
-    const partesNombre = nombre.split(/\\s+/);
+    const partesNombre = nombre.split(/\s+/);
     const apellido = partesNombre.length > 1 ? partesNombre.slice(1).join(' ') : '';
 
     const reserva = await Reserva.create({
