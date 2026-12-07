@@ -328,8 +328,8 @@ export const actualizarReserva = async (req, res) => {
       }
       configAlquilerDiurno = cabanaDestino.alquilerDiurno;
       const fechaDia = (fechaInicio ? new Date(fechaInicio) : reservaActual.fechaInicio).toISOString().slice(0, 10);
-      nuevaFechaInicio = new Date(`${fechaDia}T${configAlquilerDiurno.horaInicio}:00.000Z`);
-      nuevaFechaFin = new Date(`${fechaDia}T${configAlquilerDiurno.horaFin}:00.000Z`);
+      nuevaFechaInicio = new Date(`${fechaDia}T${configAlquilerDiurno.horaInicio}:00.000-03:00`);
+      nuevaFechaFin = new Date(`${fechaDia}T${configAlquilerDiurno.horaFin}:00.000-03:00`);
     }
     
     const cabanaId = cabana || reservaActual.cabana.toString();
