@@ -5,7 +5,11 @@ dotenv.config();
 
 const connectDB = async () => {
   try {
-    await mongoose.connect("mongodb+srv://Cabana:2025@cabana.m1r3x.mongodb.net/?retryWrites=true&w=majority&appName=cabana");
+    const mongoUri = process.env.MONGO_URI;
+    if (!mongoUri) {
+      throw new Error('Falta configurar MONGO_URI en las variables de entorno');
+    }
+    await mongoose.connect(mongoUri);
     console.log('MongoDB connected ;)');
   } catch (error) {
     console.error('MongoDB connection error:', error);
