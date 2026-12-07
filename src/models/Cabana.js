@@ -46,6 +46,8 @@ const cabanaSchema = new mongoose.Schema({
         ref: 'Image',
         
       },
+    reservaLockToken: { type: String, default: null },
+    reservaLockUntil: { type: Date, default: null },
     fechasReservadas: [{
         fechaInicio: {
             type: Date,
