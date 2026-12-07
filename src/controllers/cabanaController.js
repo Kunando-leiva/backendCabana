@@ -187,9 +187,10 @@ export const actualizarCabana = async (req, res) => {
             });
         }
 
-        // Si no hay imagesToKeep, mantener todas las imágenes actuales
-        if (imagesToKeepArray.length === 0) {
-            console.log('ℹ️ No se recibieron imagesToKeep. Manteniendo todas las imágenes actuales.');
+        // Diferenciar campo omitido de un array vacío:
+        // [] significa que el administrador decidió quitar todas las asociaciones.
+        // Solo se conserva el estado anterior cuando el cliente no envió el campo.
+        if (!Object.prototype.hasOwnProperty.call(req.body, 'imagesToKeep')) {
             imagesToKeepArray = cabanaActual.images.map(img => img.toString());
         }
 
@@ -220,30 +221,9 @@ export const actualizarCabana = async (req, res) => {
             newFiles: newFiles.length
         });
 
-        // 2. ELIMINAR IMÁGENES SOLICITADAS
+        // La edición de una cabaña nunca elimina archivos físicos.
+        // Los archivos que se quitan de la cabaña quedan disponibles en la galería.
         const imagenesEliminadas = [];
-        if (imagesToDeleteArray.length > 0) {
-            const imagesToDeleteIds = imagesToDeleteArray
-                .filter(imgId => mongoose.Types.ObjectId.isValid(imgId))
-                .map(imgId => new mongoose.Types.ObjectId(imgId));
-
-            for (const imageId of imagesToDeleteIds) {
-                const imageDoc = await Image.findById(imageId).session(session);
-                if (imageDoc && imageDoc.fileId) {
-                    // Eliminar de GridFS
-                    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
-                        bucketName: 'images'
-                    });
-                    await bucket.delete(imageDoc.fileId);
-                    
-                    // Eliminar documento
-                    await Image.findByIdAndDelete(imageId, { session });
-                    imagenesEliminadas.push(imageId);
-                    
-                    console.log(`🗑️ Imagen eliminada: ${imageId}`);
-                }
-            }
-        }
 
         // 3. SUBIR NUEVAS IMÁGENES
         const nuevasImagenesIds = [];
@@ -294,10 +274,16 @@ export const actualizarCabana = async (req, res) => {
             imagesToKeepArray = cabanaActual.images.map(img => img.toString());
         }
 
-        // Filtrar imágenes válidas
-        const imagenesConservadas = imagesToKeepArray
-            .filter(imgId => mongoose.Types.ObjectId.isValid(imgId))
-            .map(imgId => new mongoose.Types.ObjectId(imgId));
+        // Solo permitir conservar imágenes que ya pertenecen a esta cabaña.
+        if (!Array.isArray(imagesToKeepArray) || imagesToKeepArray.some(imgId => !mongoose.Types.ObjectId.isValid(imgId))) {
+            throw new Error('La lista de imágenes a conservar no es válida.');
+        }
+        const idsActuales = new Set(cabanaActual.images.map(img => img.toString()));
+        const idsSolicitados = [...new Set(imagesToKeepArray.map(String))];
+        if (idsSolicitados.some(imgId => !idsActuales.has(imgId))) {
+            throw new Error('Se intentó conservar una imagen que no pertenece a esta cabaña.');
+        }
+        const imagenesConservadas = idsSolicitados.map(imgId => new mongoose.Types.ObjectId(imgId));
 
         // Combinar: imágenes conservadas + nuevas imágenes
         const imagenesFinales = [...imagenesConservadas, ...nuevasImagenesIds];
@@ -357,7 +343,12 @@ export const actualizarCabana = async (req, res) => {
             precio: alquilerGuardado.precio
         });
 
-        // 6. ACTUALIZAR REFERENCIAS
+        // 6. Sincronizar metadatos sin borrar archivos de GridFS.
+        await Image.updateMany(
+            { _id: { $in: cabanaActual.images, $nin: imagenesConservadas } },
+            { $unset: { relatedCabana: '' } },
+            { session }
+        );
         if (imagenesConservadas.length > 0) {
             await Image.updateMany(
                 { _id: { $in: imagenesConservadas } },
