@@ -10,6 +10,7 @@ import { upload,handleGridFSUpload,  } from '../utils/multerConfig.js';
 import { verificarImagenes } from '../controllers/diagnosticoController.js';
 import mongoose from 'mongoose';
 import Image from '../models/Image.js';
+import Cabana from '../models/Cabana.js';
 import { API_URL } from '../../config/config.js';
 
 const debugMiddleware = (req, res, next) => {
