@@ -9,6 +9,15 @@ import {
   generarResumenPrecio
 } from '../utils/precioCabana.js';
 
+const fechaClaveArgentina = (valor) => {
+  const partes = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Buenos_Aires',
+    year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(new Date(valor));
+  const obtener = (tipo) => partes.find((parte) => parte.type === tipo)?.value;
+  return `${obtener('year')}-${obtener('month')}-${obtener('day')}`;
+};
+
 
 // ============================================
 // 1. NUEVA FUNCIÓN: CALCULAR PRECIO RESERVA
@@ -132,10 +141,10 @@ export const crearReservaAdmin = async (req, res) => {
       const reservaFin = new Date(reserva.fechaFin);
       
       // Normalizar a YYYY-MM-DD para comparación
-      const reservaInicioStr = reservaInicio.toISOString().split('T')[0];
-      const reservaFinStr = reservaFin.toISOString().split('T')[0];
-      const nuevaInicioStr = fechaInicioDate.toISOString().split('T')[0];
-      const nuevaFinStr = fechaFinDate.toISOString().split('T')[0];
+      const reservaInicioStr = fechaClaveArgentina(reservaInicio);
+      const reservaFinStr = fechaClaveArgentina(reservaFin);
+      const nuevaInicioStr = String(fechaInicio).slice(0, 10);
+      const nuevaFinStr = String(fechaFin).slice(0, 10);
 
       console.log(`🔍 Analizando reserva: ${reservaInicioStr} → ${reservaFinStr}`);
 
@@ -340,14 +349,15 @@ export const actualizarReserva = async (req, res) => {
         _id: { $ne: req.params.id },
         estado: { $in: ['pendiente', 'confirmada'] }
       }).select('fechaInicio fechaFin tipoReserva');
-      const claveFecha = (fecha) => new Date(fecha).toISOString().slice(0, 10);
-      const inicioNuevo = claveFecha(nuevaFechaInicio);
-      const finNuevo = claveFecha(nuevaFechaFin);
+      const inicioNuevo = fechaClaveArgentina(nuevaFechaInicio);
+      const finNuevo = fechaClaveArgentina(nuevaFechaFin);
       const existeOtraReserva = reservasOtras.find((otra) => {
         const inicioOtra = claveFecha(otra.fechaInicio);
         const finOtra = claveFecha(otra.fechaFin);
         if (reservaActual.tipoReserva === 'dia') {
-          return inicioNuevo >= inicioOtra && inicioNuevo <= finOtra;
+          return otra.tipoReserva === 'dia'
+            ? inicioNuevo === inicioOtra
+            : inicioNuevo >= inicioOtra && inicioNuevo <= finOtra;
         }
         if (otra.tipoReserva === 'dia') {
           return inicioOtra >= inicioNuevo && inicioOtra <= finNuevo;
