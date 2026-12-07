@@ -351,7 +351,10 @@ export const actualizarCabana = async (req, res) => {
 
         console.log('✅ Alquiler diario persistido y verificado:', {
             cabanaId: id,
-            ...alquilerGuardado.toObject()
+            habilitado: alquilerGuardado.habilitado,
+            horaInicio: alquilerGuardado.horaInicio,
+            horaFin: alquilerGuardado.horaFin,
+            precio: alquilerGuardado.precio
         });
 
         // 6. ACTUALIZAR REFERENCIAS
