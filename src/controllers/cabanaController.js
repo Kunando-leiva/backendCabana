@@ -293,6 +293,9 @@ export const actualizarCabana = async (req, res) => {
             total: imagenesFinales.length
         });
 
+        // Guardar las referencias originales antes de modificar el documento.
+        const imagenesOriginalesIds = [...cabanaActual.images];
+
         // 5. ACTUALIZAR CABAÑA
         const updateData = {
             nombre,
@@ -344,7 +347,7 @@ export const actualizarCabana = async (req, res) => {
 
         // 6. Sincronizar metadatos sin borrar archivos de GridFS.
         await Image.updateMany(
-            { _id: { $in: cabanaActual.images, $nin: imagenesConservadas } },
+            { _id: { $in: imagenesOriginalesIds, $nin: imagenesConservadas } },
             { $unset: { relatedCabana: '' } },
             { session }
         );
@@ -1261,13 +1264,14 @@ export const reordenarImagenesCabana = async (req, res) => {
       return res.status(400).json({ success: false, error: 'La lista contiene imágenes que no pertenecen a esta cabaña.' });
     }
 
+    const imagenesOriginalesIds = [...cabana.images];
     const orderedIds = requestedIds.map((imageId) => new mongoose.Types.ObjectId(imageId));
     cabana.images = orderedIds;
     cabana.imagenPrincipal = orderedIds[0] || null;
     await cabana.save({ session });
 
     await Image.updateMany(
-      { _id: { $in: cabana.images, $nin: orderedIds } },
+      { _id: { $in: imagenesOriginalesIds, $nin: orderedIds } },
       { $unset: { relatedCabana: '' } },
       { session }
     );
