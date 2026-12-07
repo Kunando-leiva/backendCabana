@@ -40,6 +40,8 @@ const corsOptions = {
       'https://cabanafront.vercel.app',
       'https://complejolosalerces-git-primeraramafront-kunandoleivas-projects.vercel.app',
       'https://complejolosalerces.vercel.app',
+      'https://complejolosalerces-git-mejora-res-e304d6-kunandoleivas-projects.vercel.app',
+      'https://complejolosalerces-qszx9g8rn-kunandoleivas-projects.vercel.app',
       'http://localhost:5000'
     ];
     
@@ -185,7 +187,7 @@ app.use((err, req, res, next) => {
       success: false,
       error: 'Acceso CORS denegado',
       allowedOrigins: process.env.NODE_ENV === 'production' 
-        ? ['https://cabanafront.vercel.app', 'https://complejolosalerces.vercel.app']
+        ? ['https://cabanafront.vercel.app', 'https://complejolosalerces.vercel.app', 'https://complejolosalerces-git-mejora-res-e304d6-kunandoleivas-projects.vercel.app', 'https://complejolosalerces-qszx9g8rn-kunandoleivas-projects.vercel.app']
         : ['* (desarrollo)'],
       yourOrigin: req.headers.origin,
       details: process.env.NODE_ENV === 'development' ? err.message : undefined
