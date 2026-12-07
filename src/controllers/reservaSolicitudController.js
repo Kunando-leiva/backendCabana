@@ -137,8 +137,11 @@ export const crearSolicitudReserva = async (req, res) => {
     const conflicto = reservasActivas.find((reservaExistente) => {
       const inicioExistente = fechaDeReserva(reservaExistente.fechaInicio);
       const finExistente = fechaDeReserva(reservaExistente.fechaFin);
-      if (tipoReserva === 'dia' || reservaExistente.tipoReserva === 'dia') {
+      if (tipoReserva === 'dia') {
         return fechaInicio >= inicioExistente && fechaInicio <= finExistente;
+      }
+      if (reservaExistente.tipoReserva === 'dia') {
+        return inicioExistente >= fechaInicio && inicioExistente <= fechaFin;
       }
       return new Date(reservaExistente.fechaInicio) < fin &&
         new Date(reservaExistente.fechaFin) > inicio;
