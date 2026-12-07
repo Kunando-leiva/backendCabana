@@ -87,7 +87,7 @@ export const crearReservaAdmin = async (req, res) => {
     return res.status(400).json({ success: false, error: 'El tipo de reserva no es válido.' });
   }
   const esFechaISO = (valor) => {
-    if (typeof valor !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(valor)) return false;
+    if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
     const parsed = new Date(`${valor}T00:00:00.000Z`);
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === valor;
   };
@@ -103,8 +103,8 @@ export const crearReservaAdmin = async (req, res) => {
 
   const nombre = String(huesped?.nombre || '').trim();
   const apellido = String(huesped?.apellido || '').trim();
-  const dni = String(huesped?.dni || '').replace(/\\D/g, '');
-  if (nombre.length < 2 || apellido.length < 2 || !/^\\d{7,8}$/.test(dni)) {
+  const dni = String(huesped?.dni || '').replace(/\D/g, '');
+  if (nombre.length < 2 || apellido.length < 2 || !/^\d{7,8}$/.test(dni)) {
     return res.status(400).json({ success: false, error: 'Completa nombre, apellido y un DNI válido de 7 u 8 números.' });
   }
 
@@ -147,7 +147,7 @@ export const crearReservaAdmin = async (req, res) => {
       }
       horaInicio = config.horaInicio || '10:00';
       horaFin = config.horaFin || '20:00';
-      const horaValida = (hora) => /^([01]\\d|2[0-3]):[0-5]\\d$/.test(hora);
+      const horaValida = (hora) => /^([01]\d|2[0-3]):[0-5]\d$/.test(hora);
       if (!horaValida(horaInicio) || !horaValida(horaFin) || horaInicio >= horaFin) {
         return res.status(400).json({ success: false, error: 'El horario de alquiler por día configurado en la cabaña no es válido.' });
       }
