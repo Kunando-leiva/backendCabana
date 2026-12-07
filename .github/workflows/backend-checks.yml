@@ -1,0 +1,31 @@
+name: Backend checks
+
+on:
+  push:
+    branches:
+      - fix/reservas-diarias-compatible
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Check backend JavaScript syntax
+        run: |
+          node --check index.js
+          node --check src/controllers/cabanaController.js
+          node --check src/controllers/reservaController.js
+          node --check src/controllers/reservaSolicitudController.js
+          node --check src/controllers/reservasDisponibilidadController.js
+          node --check src/models/Cabana.js
+          node --check src/models/Reserva.js
+          node --check src/routes/reservaRoutes.js
+          node --check scripts/probar-reservas-diarias.mjs
