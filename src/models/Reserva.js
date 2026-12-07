@@ -24,6 +24,14 @@ const reservaSchema = new mongoose.Schema({
     type: Date,
     required: true
   },
+  tipoReserva: {
+    type: String,
+    enum: ['noche', 'dia'],
+    default: 'noche',
+    required: true
+  },
+  horaInicio: { type: String, default: null },
+  horaFin: { type: String, default: null },
   precioTotal: {
     type: Number,
     required: true,
