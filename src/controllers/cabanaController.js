@@ -267,12 +267,6 @@ export const actualizarCabana = async (req, res) => {
             nuevasImagenes: nuevasImagenesIds.length
         });
 
-        // OPCIÓN A: Si imagesToKeep está vacío, usar todas las imágenes actuales
-        if (imagesToKeepArray.length === 0) {
-            console.log('ℹ️ imagesToKeep vacío - usando todas las imágenes actuales');
-            imagesToKeepArray = cabanaActual.images.map(img => img.toString());
-        }
-
         // Solo permitir conservar imágenes que ya pertenecen a esta cabaña.
         if (!Array.isArray(imagesToKeepArray) || imagesToKeepArray.some(imgId => !mongoose.Types.ObjectId.isValid(imgId))) {
             throw new Error('La lista de imágenes a conservar no es válida.');
