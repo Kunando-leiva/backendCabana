@@ -8,8 +8,10 @@ import {
 import { auth, isAdmin } from '../middlewares/auth.js';
 import { upload,handleGridFSUpload,  } from '../utils/multerConfig.js';
 import { verificarImagenes } from '../controllers/diagnosticoController.js';
-import GridFSBucket from 'mongodb';
 import mongoose from 'mongoose';
+import Image from '../models/Image.js';
+import Cabana from '../models/Cabana.js';
+import { API_URL } from '../../config/config.js';
 
 const debugMiddleware = (req, res, next) => {
   console.log('Archivo recibido:', req.file);
@@ -32,6 +34,30 @@ router.post('/upload',
 
 );
 
+// Listado administrativo completo, protegido y de solo lectura.
+router.get('/admin', auth, isAdmin, async (req, res) => {
+  try {
+    const images = await Image.find({})
+      .populate('relatedCabana', 'nombre')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    res.json({
+      success: true,
+      data: images.map((img) => ({
+        ...img,
+        cabanaId: img.relatedCabana?._id || null,
+        cabanaNombre: img.relatedCabana?.nombre || null,
+        url: img.url?.startsWith('http')
+          ? img.url
+          : `${API_URL}${img.url?.startsWith('/') ? '' : '/'}${img.url || ''}`
+      }))
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, error: 'Error al cargar el listado administrativo de imágenes' });
+  }
+});
+
 // Obtener detalles de una imagen (público)
 router.get('/:id', getImage);
 
@@ -45,25 +71,6 @@ router.delete('/:id',
     deleteImage
   );
 
-
-// En tu imageRoutes.js
-router.delete('/by-name/:filename', auth, isAdmin, async (req, res) => {
-  try {
-    const filename = decodeURIComponent(req.params.filename);
-    const image = await Image.findOneAndDelete({ filename });
-    
-    if (!image) {
-      return res.status(404).json({ success: false, error: 'Imagen no encontrada' });
-    }
-
-    // Eliminar el archivo de GridFS
-    await GridFSBucket.delete(image.fileId);
-
-    res.json({ success: true, message: 'Imagen eliminada correctamente' });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
 
 // Obtener URLs de múltiples imágenes (para el frontend)
 router.post('/bulk-urls', async (req, res) => {

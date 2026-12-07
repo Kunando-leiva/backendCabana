@@ -137,6 +137,8 @@ export const crearCabana = async (req, res) => {
 export const actualizarCabana = async (req, res) => {
     const session = await mongoose.startSession();
     session.startTransaction();
+    const uploadedGridFsIds = [];
+    let transactionCommitted = false;
 
     try {
         const { id } = req.params;
@@ -172,8 +174,7 @@ export const actualizarCabana = async (req, res) => {
                     imagesToKeepArray = Object.values(req.body.imagesToKeep);
                 }
             } catch (e) {
-                console.warn('⚠️ Error parseando imagesToKeep:', e.message);
-                imagesToKeepArray = [];
+                throw new Error('El listado de imágenes a conservar tiene un formato inválido.');
             }
         }
 
@@ -187,9 +188,10 @@ export const actualizarCabana = async (req, res) => {
             });
         }
 
-        // Si no hay imagesToKeep, mantener todas las imágenes actuales
-        if (imagesToKeepArray.length === 0) {
-            console.log('ℹ️ No se recibieron imagesToKeep. Manteniendo todas las imágenes actuales.');
+        // Diferenciar campo omitido de un array vacío:
+        // [] significa que el administrador decidió quitar todas las asociaciones.
+        // Solo se conserva el estado anterior cuando el cliente no envió el campo.
+        if (!Object.prototype.hasOwnProperty.call(req.body, 'imagesToKeep')) {
             imagesToKeepArray = cabanaActual.images.map(img => img.toString());
         }
 
@@ -220,30 +222,29 @@ export const actualizarCabana = async (req, res) => {
             newFiles: newFiles.length
         });
 
-        // 2. ELIMINAR IMÁGENES SOLICITADAS
+        // La edición de una cabaña nunca elimina archivos físicos.
+        // Los archivos que se quitan de la cabaña quedan disponibles en la galería.
         const imagenesEliminadas = [];
-        if (imagesToDeleteArray.length > 0) {
-            const imagesToDeleteIds = imagesToDeleteArray
-                .filter(imgId => mongoose.Types.ObjectId.isValid(imgId))
-                .map(imgId => new mongoose.Types.ObjectId(imgId));
 
-            for (const imageId of imagesToDeleteIds) {
-                const imageDoc = await Image.findById(imageId).session(session);
-                if (imageDoc && imageDoc.fileId) {
-                    // Eliminar de GridFS
-                    const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
-                        bucketName: 'images'
-                    });
-                    await bucket.delete(imageDoc.fileId);
-                    
-                    // Eliminar documento
-                    await Image.findByIdAndDelete(imageId, { session });
-                    imagenesEliminadas.push(imageId);
-                    
-                    console.log(`🗑️ Imagen eliminada: ${imageId}`);
-                }
-            }
+        // Las subidas se ejecutan después de validar todas las referencias existentes.
+
+        // 4. CONSTRUIR ARRAY FINAL - ¡¡ESTA ES LA CORRECCIÓN!!
+        console.log('🔍 Estado actual de la cabaña:', {
+            imagenesActuales: cabanaActual.images.length,
+            imagesToKeepRecibidos: imagesToKeepArray.length,
+            nuevasImagenes: nuevasImagenesIds.length
+        });
+
+        // Solo permitir conservar imágenes que ya pertenecen a esta cabaña.
+        if (!Array.isArray(imagesToKeepArray) || imagesToKeepArray.some(imgId => !mongoose.Types.ObjectId.isValid(imgId))) {
+            throw new Error('La lista de imágenes a conservar no es válida.');
         }
+        const idsActuales = new Set(cabanaActual.images.map(img => img.toString()));
+        const idsSolicitados = [...new Set(imagesToKeepArray.map(String))];
+        if (idsSolicitados.some(imgId => !idsActuales.has(imgId))) {
+            throw new Error('Se intentó conservar una imagen que no pertenece a esta cabaña.');
+        }
+        const imagenesConservadas = idsSolicitados.map(imgId => new mongoose.Types.ObjectId(imgId));
 
         // 3. SUBIR NUEVAS IMÁGENES
         const nuevasImagenesIds = [];
@@ -264,6 +265,8 @@ export const actualizarCabana = async (req, res) => {
                 uploadStream.end(file.buffer);
             });
 
+            uploadedGridFsIds.push(fileId);
+
             const newImage = new Image({
                 fileId,
                 filename: file.originalname,
@@ -281,24 +284,6 @@ export const actualizarCabana = async (req, res) => {
             console.log(`🆕 Nueva imagen subida: ${savedImage._id}`);
         }
 
-        // 4. CONSTRUIR ARRAY FINAL - ¡¡ESTA ES LA CORRECCIÓN!!
-        console.log('🔍 Estado actual de la cabaña:', {
-            imagenesActuales: cabanaActual.images.length,
-            imagesToKeepRecibidos: imagesToKeepArray.length,
-            nuevasImagenes: nuevasImagenesIds.length
-        });
-
-        // OPCIÓN A: Si imagesToKeep está vacío, usar todas las imágenes actuales
-        if (imagesToKeepArray.length === 0) {
-            console.log('ℹ️ imagesToKeep vacío - usando todas las imágenes actuales');
-            imagesToKeepArray = cabanaActual.images.map(img => img.toString());
-        }
-
-        // Filtrar imágenes válidas
-        const imagenesConservadas = imagesToKeepArray
-            .filter(imgId => mongoose.Types.ObjectId.isValid(imgId))
-            .map(imgId => new mongoose.Types.ObjectId(imgId));
-
         // Combinar: imágenes conservadas + nuevas imágenes
         const imagenesFinales = [...imagenesConservadas, ...nuevasImagenesIds];
 
@@ -307,6 +292,9 @@ export const actualizarCabana = async (req, res) => {
             nuevas: nuevasImagenesIds.length,
             total: imagenesFinales.length
         });
+
+        // Guardar las referencias originales antes de modificar el documento.
+        const imagenesOriginalesIds = [...cabanaActual.images];
 
         // 5. ACTUALIZAR CABAÑA
         const updateData = {
@@ -357,7 +345,12 @@ export const actualizarCabana = async (req, res) => {
             precio: alquilerGuardado.precio
         });
 
-        // 6. ACTUALIZAR REFERENCIAS
+        // 6. Sincronizar metadatos sin borrar archivos de GridFS.
+        await Image.updateMany(
+            { _id: { $in: imagenesOriginalesIds, $nin: imagenesConservadas } },
+            { $unset: { relatedCabana: '' } },
+            { session }
+        );
         if (imagenesConservadas.length > 0) {
             await Image.updateMany(
                 { _id: { $in: imagenesConservadas } },
@@ -367,6 +360,7 @@ export const actualizarCabana = async (req, res) => {
         }
 
         await session.commitTransaction();
+        transactionCommitted = true;
 
         // 7. RESPUESTA
         const responseData = {
@@ -394,6 +388,14 @@ export const actualizarCabana = async (req, res) => {
         
     } catch (error) {
         await session.abortTransaction();
+        // GridFS no participa de la transacción MongoDB: compensar cualquier archivo
+        // subido si la escritura de metadatos o la actualización de la cabaña falla.
+        if (!transactionCommitted) {
+            for (const fileId of uploadedGridFsIds) {
+                try { await gridFSBucket.delete(fileId); }
+                catch (cleanupError) { console.error('No se pudo limpiar archivo GridFS recién subido:', fileId, cleanupError); }
+            }
+        }
         console.error('❌ Error en actualizarCabana:', error);
         res.status(400).json({ 
             success: false,
@@ -1155,93 +1157,65 @@ export const eliminarImagenCabana = async (req, res) => {
 
     try {
         const { cabanaId, imageId } = req.params;
+        if (!mongoose.Types.ObjectId.isValid(cabanaId) || !mongoose.Types.ObjectId.isValid(imageId)) {
+            await session.abortTransaction();
+            return res.status(400).json({ success: false, error: 'IDs no válidos.' });
+        }
 
-        console.log('🗑️ Eliminando imagen de cabaña:', { cabanaId, imageId });
-
-        // 1. Verificar que la cabaña existe
         const cabana = await Cabana.findById(cabanaId).session(session);
         if (!cabana) {
             await session.abortTransaction();
-            return res.status(404).json({
-                success: false,
-                error: 'Cabaña no encontrada'
-            });
+            return res.status(404).json({ success: false, error: 'Cabaña no encontrada.' });
         }
 
-        // 2. Verificar que la imagen existe y está asociada a la cabaña
-        const image = await Image.findOne({
-            _id: imageId,
-            relatedCabana: cabanaId
-        }).session(session);
+        const image = await Image.findById(imageId).session(session);
+        const isLinked = (cabana.images || []).some((currentId) => currentId.equals(imageId));
+        const isPrimary = cabana.imagenPrincipal?.equals(imageId);
 
-        if (!image) {
+        if (!image || (!isLinked && !isPrimary)) {
             await session.abortTransaction();
-            return res.status(404).json({
-                success: false,
-                error: 'Imagen no encontrada o no pertenece a esta cabaña'
-            });
+            return res.status(404).json({ success: false, error: 'La imagen no está asociada a esta cabaña.' });
         }
 
-        // 3. Eliminar de GridFS
-        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
-            bucketName: 'images'
-        });
-        
-        await bucket.delete(image.fileId);
-        console.log(`✅ Eliminada de GridFS: ${image.fileId}`);
+        // Esta operación es una desvinculación reversible: no borra el binario
+        // de GridFS ni el documento Image. La imagen sigue disponible en la galería.
+        cabana.images = (cabana.images || []).filter((currentId) => !currentId.equals(imageId));
+        if (isPrimary) cabana.imagenPrincipal = cabana.images[0] || null;
+        await cabana.save({ session });
 
-        // 4. Eliminar de la colección Image
-        await Image.findByIdAndDelete(imageId, { session });
-        console.log(`✅ Eliminada de colección Image: ${imageId}`);
-
-        // 5. Remover de la cabaña y ajustar imagen principal si es necesario
-        const updatedCabana = await Cabana.findByIdAndUpdate(
-            cabanaId,
-            {
-                $pull: { images: imageId },
-                // Si era la imagen principal, asignar otra o null
-                $set: {
-                    imagenPrincipal: cabana.imagenPrincipal && 
-                                   cabana.imagenPrincipal.equals(imageId) 
-                        ? (cabana.images.length > 1 ? cabana.images[1] : null)
-                        : cabana.imagenPrincipal
-                }
-            },
-            { new: true, session }
-        ).populate({
-            path: 'images',
-            select: 'url filename _id'
-        });
+        if (image.relatedCabana?.equals(cabana._id)) {
+            image.relatedCabana = undefined;
+            await image.save({ session });
+        }
 
         await session.commitTransaction();
+        await cabana.populate({ path: 'images', select: 'url filename _id fileId' });
 
-        // 6. Preparar respuesta
-        res.json({
+        return res.json({
             success: true,
-            message: 'Imagen eliminada correctamente',
+            message: 'Imagen desvinculada de la cabaña. El archivo original se conservó en la galería.',
             data: {
                 cabanaId,
                 imageId,
-                remainingImages: updatedCabana.images.length,
-                imagenesActualizadas: updatedCabana.images.map(img => ({
+                remainingImages: cabana.images.length,
+                imagenesActualizadas: cabana.images.map((img) => ({
                     _id: img._id,
-                    url: img.url.startsWith('http') ? img.url : `${API_URL}${img.url}`,
+                    url: img.url?.startsWith('http') ? img.url : `${API_URL}${img.url?.startsWith('/') ? '' : '/'}${img.url || ''}`,
                     filename: img.filename
                 })),
-                nuevaImagenPrincipal: updatedCabana.imagenPrincipal
+                nuevaImagenPrincipal: cabana.imagenPrincipal
             }
         });
-
     } catch (error) {
         await session.abortTransaction();
-        console.error('❌ Error eliminando imagen de cabaña:', error);
-        res.status(500).json({
+        console.error('Error al desvincular imagen de cabaña:', error);
+        return res.status(500).json({
             success: false,
-            error: 'Error al eliminar imagen',
+            error: 'No se pudo desvincular la imagen. El archivo original no fue eliminado.',
             details: process.env.NODE_ENV === 'development' ? error.message : undefined
         });
     } finally {
-        session.endSession();
+        await session.endSession();
     }
 };
 
@@ -1251,71 +1225,73 @@ export const reordenarImagenesCabana = async (req, res) => {
 
   try {
     const { id } = req.params;
-    const { imageIds } = req.body; // Array ordenado de IDs
+    const { imageIds } = req.body;
 
-    console.log('🔄 Reordenando imágenes para cabaña:', { cabanaId: id, imageIds });
+    if (!Array.isArray(imageIds) || imageIds.some((imageId) => !mongoose.Types.ObjectId.isValid(imageId))) {
+      await session.abortTransaction();
+      return res.status(400).json({ success: false, error: 'Se requiere una lista válida de IDs de imágenes.' });
+    }
 
-    if (!Array.isArray(imageIds)) {
+    const cabana = await Cabana.findById(id).session(session);
+    if (!cabana) {
+      await session.abortTransaction();
+      return res.status(404).json({ success: false, error: 'Cabaña no encontrada.' });
+    }
+
+    const requestedIds = imageIds.map(String);
+    const currentIds = (cabana.images || []).map((imageId) => imageId.toString());
+    const currentSet = new Set(currentIds);
+    if (
+      new Set(requestedIds).size !== requestedIds.length ||
+      requestedIds.length !== currentIds.length ||
+      requestedIds.some((imageId) => !currentSet.has(imageId))
+    ) {
       await session.abortTransaction();
       return res.status(400).json({
         success: false,
-        error: 'Se requiere un array de IDs de imágenes'
+        error: 'El orden debe incluir exactamente una vez todas las imágenes actualmente asociadas a esta cabaña.'
       });
     }
 
-    // Validar que todos los IDs sean válidos
-    const validImageIds = imageIds
-      .filter(imgId => mongoose.Types.ObjectId.isValid(imgId))
-      .map(imgId => new mongoose.Types.ObjectId(imgId));
+    const imagenesOriginalesIds = [...cabana.images];
+    const orderedIds = requestedIds.map((imageId) => new mongoose.Types.ObjectId(imageId));
+    cabana.images = orderedIds;
+    cabana.imagenPrincipal = orderedIds[0] || null;
+    await cabana.save({ session });
 
-    if (validImageIds.length !== imageIds.length) {
-      await session.abortTransaction();
-      return res.status(400).json({
-        success: false,
-        error: 'Algunos IDs de imagen no son válidos'
-      });
-    }
-
-    // Actualizar cabaña con nuevo orden
-    const cabanaActualizada = await Cabana.findByIdAndUpdate(
-      id,
-      {
-        images: validImageIds,
-        imagenPrincipal: validImageIds[0] || null
-      },
-      {
-        new: true,
-        session,
-        populate: {
-          path: 'images',
-          select: 'url filename _id'
-        }
-      }
+    await Image.updateMany(
+      { _id: { $in: imagenesOriginalesIds, $nin: orderedIds } },
+      { $unset: { relatedCabana: '' } },
+      { session }
     );
+    if (orderedIds.length > 0) {
+      await Image.updateMany(
+        { _id: { $in: orderedIds } },
+        { $set: { relatedCabana: id } },
+        { session }
+      );
+    }
 
     await session.commitTransaction();
+    await cabana.populate({ path: 'images', select: 'url filename _id fileId' });
 
-    res.json({
+    return res.json({
       success: true,
-      message: 'Imágenes reordenadas correctamente',
+      message: 'Imágenes reordenadas correctamente.',
       data: {
         cabanaId: id,
-        images: cabanaActualizada.images.map((img, index) => ({
+        images: cabana.images.map((img, index) => ({
           _id: img._id,
-          url: img.url.startsWith('http') ? img.url : `${API_URL}${img.url}`,
+          url: img.url?.startsWith('http') ? img.url : `${API_URL}${img.url?.startsWith('/') ? '' : '/'}${img.url || ''}`,
           filename: img.filename,
           position: index
         }))
       }
     });
-
   } catch (error) {
     await session.abortTransaction();
     console.error('Error en reordenarImagenesCabana:', error);
-    res.status(500).json({
-      success: false,
-      error: 'Error al reordenar imágenes'
-    });
+    return res.status(500).json({ success: false, error: 'Error al reordenar imágenes.' });
   } finally {
     session.endSession();
   }

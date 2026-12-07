@@ -144,88 +144,121 @@ export const getGallery = async (req, res) => {
 
 // ✅✅✅ VERSIÓN CORREGIDA DE deleteImage
 export const deleteImage = async (req, res) => {
+  let session;
+  let fileRecord = null;
+  let fileBuffer = null;
+  let fileDeleted = false;
+  let databaseCommitted = false;
+
   try {
-    // ✅ SOLUCIÓN: Usar req.params.id en lugar de req.body
-    const { id } = req.params; // Ahora viene de la URL: DELETE /api/images/:id
-    
-    console.log('🗑️ Eliminando imagen con ID:', id);
-
+    const { id } = req.params;
     if (!id || !mongoose.Types.ObjectId.isValid(id)) {
-      return res.status(400).json({ 
-        success: false,
-        error: 'ID de imagen no válido' 
-      });
+      return res.status(400).json({ success: false, error: 'ID de imagen no válido' });
     }
 
-    // 1. Buscar la imagen usando el ID de params
-    const image = await Image.findOne({
-      $or: [
-        { _id: new mongoose.Types.ObjectId(id) },
-        { fileId: new mongoose.Types.ObjectId(id) }
-      ]
-    });
-
+    const objectId = new mongoose.Types.ObjectId(id);
+    const image = await Image.findOne({ $or: [{ _id: objectId }, { fileId: objectId }] });
     if (!image) {
-      console.log('❌ Imagen no encontrada con ID:', id);
-      return res.status(404).json({ 
+      return res.status(404).json({ success: false, error: 'Imagen no encontrada' });
+    }
+
+    // Nunca eliminar una imagen que siga referenciada por una cabaña.
+    const [referencedCabana, metadataAssociation] = await Promise.all([
+      Cabana.findOne({ $or: [{ images: image._id }, { imagenPrincipal: image._id }] })
+        .select('_id nombre').lean(),
+      image.relatedCabana
+        ? Cabana.findById(image.relatedCabana).select('_id nombre').lean()
+        : Promise.resolve(null)
+    ]);
+
+    if (referencedCabana || metadataAssociation) {
+      return res.status(409).json({
         success: false,
-        error: 'Imagen no encontrada'
+        error: 'La imagen sigue asociada a una cabaña. Desvinculala desde la edición de esa cabaña antes de eliminarla.',
+        relatedCabana: referencedCabana || metadataAssociation
       });
     }
 
-    console.log('✅ Imagen encontrada:', {
-      _id: image._id,
-      fileId: image.fileId,
-      filename: image.filename,
-      relatedCabana: image.relatedCabana
+    if (!image.fileId || !mongoose.Types.ObjectId.isValid(image.fileId)) {
+      return res.status(409).json({
+        success: false,
+        error: 'La imagen no tiene un identificador GridFS válido. Se conservó el registro para revisión.'
+      });
+    }
+
+    const fileId = new mongoose.Types.ObjectId(image.fileId);
+    fileRecord = await mongoose.connection.db.collection('images.files').findOne({ _id: fileId });
+    if (!fileRecord) {
+      return res.status(409).json({
+        success: false,
+        error: 'No se encontró el archivo original en GridFS. Se conservó el registro de imagen para revisión.'
+      });
+    }
+
+    // Guardar temporalmente el binario para poder restaurarlo si la transacción
+    // que elimina el documento Image no llega a confirmarse.
+    const chunks = [];
+    await new Promise((resolve, reject) => {
+      gridFSBucket.openDownloadStream(fileId)
+        .on('data', chunk => chunks.push(chunk))
+        .on('error', reject)
+        .on('end', resolve);
     });
+    fileBuffer = Buffer.concat(chunks);
 
-    // 2. Eliminar de GridFS
-    if (image.fileId) {
-      try {
-        const bucket = new mongoose.mongo.GridFSBucket(mongoose.connection.db, {
-          bucketName: 'images'
-        });
-        await bucket.delete(new mongoose.Types.ObjectId(image.fileId));
-        console.log('✅ Archivo eliminado de GridFS:', image.fileId);
-      } catch (gridfsError) {
-        console.warn('⚠️ Error eliminando de GridFS:', gridfsError.message);
-      }
+    await gridFSBucket.delete(fileId);
+    fileDeleted = true;
+
+    session = await mongoose.startSession();
+    session.startTransaction();
+    const deletion = await Image.deleteOne({ _id: image._id }).session(session);
+    if (deletion.deletedCount !== 1) {
+      throw new Error('No se pudo eliminar el registro de metadatos de la imagen.');
     }
+    await session.commitTransaction();
+    databaseCommitted = true;
 
-    // 3. Si está asignada a una cabaña, remover la referencia
-    if (image.relatedCabana) {
-      try {
-        await Cabana.findByIdAndUpdate(image.relatedCabana, {
-          $pull: { images: image._id }
-        });
-        console.log('✅ Referencia eliminada de cabaña:', image.relatedCabana);
-      } catch (cabanaError) {
-        console.warn('⚠️ Error actualizando cabaña:', cabanaError.message);
-      }
-    }
-
-    // 4. Eliminar el documento de la colección images
-    await Image.findByIdAndDelete(image._id);
-    console.log('✅ Documento eliminado:', image._id);
-
-    // 5. Responder éxito
-    res.json({ 
+    return res.json({
       success: true,
       message: 'Imagen eliminada correctamente',
-      deletedImage: {
-        _id: image._id,
-        fileId: image.fileId,
-        filename: image.filename
-      }
+      deletedImage: { _id: image._id, fileId: image.fileId, filename: image.filename }
     });
-
   } catch (error) {
-    console.error('❌ Error en deleteImage:', error);
-    res.status(500).json({ 
+    if (session?.inTransaction()) {
+      try { await session.abortTransaction(); } catch (abortError) {
+        console.error('No se pudo abortar la transacción de eliminación:', abortError);
+      }
+    }
+
+    // Si GridFS ya se eliminó pero MongoDB no confirmó, restaurar el mismo fileId.
+    if (fileDeleted && !databaseCommitted && fileRecord && fileBuffer) {
+      try {
+        const restoreStream = gridFSBucket.openUploadStreamWithId(
+          fileRecord._id,
+          fileRecord.filename,
+          {
+            metadata: fileRecord.metadata,
+            contentType: fileRecord.contentType
+          }
+        );
+        await new Promise((resolve, reject) => {
+          restoreStream.on('error', reject);
+          restoreStream.on('finish', resolve);
+          restoreStream.end(fileBuffer);
+        });
+        console.warn('Archivo GridFS restaurado tras fallar la eliminación:', fileRecord._id);
+      } catch (restoreError) {
+        console.error('CRÍTICO: no se pudo restaurar el archivo GridFS:', fileRecord?._id, restoreError);
+      }
+    }
+
+    console.error('Error en deleteImage:', error);
+    return res.status(500).json({
       success: false,
-      error: 'Error al eliminar imagen',
+      error: 'No se pudo completar la eliminación. Se intentó conservar o restaurar el archivo original.',
       details: process.env.NODE_ENV === 'development' ? error.message : undefined
     });
+  } finally {
+    if (session) await session.endSession();
   }
 };
