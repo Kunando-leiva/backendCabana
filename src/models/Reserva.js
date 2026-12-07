@@ -4,7 +4,8 @@ const reservaSchema = new mongoose.Schema({
   usuario: { // Admin que creó la reserva
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
-    required: true
+    required: false,
+    default: null
   },
   dni: { 
     type: String, 
@@ -43,7 +44,14 @@ const reservaSchema = new mongoose.Schema({
     dni: String,
     direccion: String,
     telefono: String,
-    email: String
+    email: String,
+    ciudad: String,
+    comentarios: String
+  },
+  origen: {
+    type: String,
+    enum: ['admin', 'web'],
+    default: 'admin'
   }
   
 }, { timestamps: true });
