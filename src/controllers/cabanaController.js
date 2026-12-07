@@ -5,13 +5,33 @@ import Image from '../models/Image.js';
 import { API_URL } from '../../config/config.js';
 import { gridFSBucket } from '../../config/gridfs-config.js';
 
+const normalizarAlquilerDiurno = (valor) => {
+  if (!valor) return { habilitado: false, horaInicio: '10:00', horaFin: '20:00', precio: 0 };
+  let config = valor;
+  if (typeof config === 'string') {
+    try { config = JSON.parse(config); } catch { throw new Error('La configuración de alquiler por día no es válida.'); }
+  }
+  const horaValida = (hora) => typeof hora === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(hora);
+  const habilitado = config.habilitado === true || config.habilitado === 'true';
+  const horaInicio = config.horaInicio || '10:00';
+  const horaFin = config.horaFin || '20:00';
+  const precio = Number(config.precio ?? 0);
+  if (!horaValida(horaInicio) || !horaValida(horaFin) || horaInicio >= horaFin) {
+    throw new Error('El horario de alquiler por día no es válido.');
+  }
+  if (!Number.isFinite(precio) || precio < 0 || (habilitado && precio <= 0)) {
+    throw new Error('El precio fijo del alquiler por día debe ser mayor que cero.');
+  }
+  return { habilitado, horaInicio, horaFin, precio };
+};
+
 export const crearCabana = async (req, res) => {
   const session = await mongoose.startSession();
   session.startTransaction();
 
   try {
     // 1. Extraer datos del formulario y archivos
-    const { nombre, descripcion, precio, capacidad, servicios } = req.body;
+    const { nombre, descripcion, precio, capacidad, servicios, alquilerDiurno } = req.body;
     const files = req.files || [];
     const userId = req.user._id;
 
@@ -27,6 +47,7 @@ export const crearCabana = async (req, res) => {
       precio: Number(precio),
       capacidad: Number(capacidad),
       servicios: Array.isArray(servicios) ? servicios : JSON.parse(servicios || '[]'),
+      alquilerDiurno: normalizarAlquilerDiurno(alquilerDiurno),
       images: [],
       imagenPrincipal: null
     });
@@ -124,7 +145,8 @@ export const actualizarCabana = async (req, res) => {
             descripcion, 
             precio, 
             capacidad, 
-            servicios
+            servicios,
+            alquilerDiurno
         } = req.body;
 
         const newFiles = req.files || [];
@@ -293,6 +315,7 @@ export const actualizarCabana = async (req, res) => {
             precio: Number(precio),
             capacidad: Number(capacidad),
             servicios: Array.isArray(servicios) ? servicios : JSON.parse(servicios || '[]'),
+            alquilerDiurno: normalizarAlquilerDiurno(alquilerDiurno),
             images: imagenesFinales,
             imagenPrincipal: imagenesFinales[0] || null
         };
