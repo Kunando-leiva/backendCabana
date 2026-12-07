@@ -139,6 +139,17 @@ export const crearReservaAdmin = async (req, res) => {
 
       console.log(`🔍 Analizando reserva: ${reservaInicioStr} → ${reservaFinStr}`);
 
+      // Las reservas diurnas bloquean toda la fecha, incluso si el horario
+      // no coincide con el check-in/check-out del alojamiento.
+      if (reserva.tipoReserva === 'dia') {
+        if (reservaInicioStr >= nuevaInicioStr && reservaInicioStr <= nuevaFinStr) {
+          tieneConflicto = true;
+          reservaConflicto = reserva;
+          break;
+        }
+        continue;
+      }
+
       // 🔥 REGLA DE NEGOCIO CORREGIDA:
       // Conflicto SOLO si la reserva existente ocupa ALGUNA noche que nosotros queremos ocupar
       // Las noches que nosotros ocupamos: desde nuevaInicioStr hasta nuevaFinStr-1
