@@ -181,6 +181,22 @@ app.use((err, req, res, next) => {
     method: req.method
   });
   
+  // Errores de carga de archivos: devolver códigos de validación, no 500.
+  if (err.name === 'MulterError') {
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    const message = err.code === 'LIMIT_FILE_SIZE'
+      ? 'La imagen supera el límite permitido de 10 MB.'
+      : err.code === 'LIMIT_FILE_COUNT'
+        ? 'Se permite cargar hasta 10 imágenes por operación.'
+        : 'La carga de archivos no es válida.';
+    return res.status(status).json({ success: false, error: message, code: err.code });
+  }
+
+  if (err.message === 'Extensión no permitida' || err.message.startsWith('Extensión no permitida (') ||
+      err.message.startsWith('Formato no permitido.')) {
+    return res.status(400).json({ success: false, error: err.message });
+  }
+
   // Error CORS específico
   if (err.message.includes('CORS') || err.message.includes('Origen')) {
     return res.status(403).json({ 

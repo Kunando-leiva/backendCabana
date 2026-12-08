@@ -9,15 +9,23 @@ const fileFilter = (req, file, cb) => {
   const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
   const allowedExtensions = ['.jpeg', '.jpg', '.png', '.webp'];
   
-  // Validar tipo MIME
+  // Normalizar la extensión real del nombre del archivo.
+  // extname evita falsos positivos/negativos del antiguo slice(-5)
+  // y trim contempla nombres que llegan con espacios finales.
+  const originalName = String(file.originalname || '').trim();
+  const extension = originalName.match(/\.[^.]+$/)?.[0]?.toLowerCase() || '';
+
+  // Validar MIME y extensión: ambos deben corresponder a un formato permitido.
   if (!allowedTypes.includes(file.mimetype)) {
-    return cb(new Error('Solo imágenes (JPEG, PNG, WEBP)'), false);
+    const error = new Error('Formato no permitido. Usá imágenes JPEG, PNG o WEBP.');
+    error.status = 400;
+    return cb(error, false);
   }
-  
-  // Validar extensión
-  const ext = file.originalname.toLowerCase().slice(-5);
-  if (!allowedExtensions.some(e => ext.endsWith(e))) {
-    return cb(new Error('Extensión no permitida'), false);
+
+  if (!allowedExtensions.includes(extension)) {
+    const error = new Error(`Extensión no permitida (${extension || 'sin extensión'}). Usá JPG, JPEG, PNG o WEBP.`);
+    error.status = 400;
+    return cb(error, false);
   }
   
   cb(null, true);
