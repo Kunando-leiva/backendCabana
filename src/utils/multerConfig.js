@@ -6,8 +6,8 @@ import mongoose from 'mongoose';
 const storage = multer.memoryStorage();
 
 const fileFilter = (req, file, cb) => {
-  const allowedTypes = ['image/jpeg', 'image/png', 'image/webp'];
-  const allowedExtensions = ['.jpeg', '.jpg', '.png', '.webp'];
+  const allowedTypes = ['image/jpeg', 'image/jfif', 'image/pjpeg', 'image/png', 'image/webp'];
+  const allowedExtensions = ['.jpeg', '.jpg', '.jfif', '.png', '.webp'];
   
   // Normalizar la extensión real del nombre del archivo.
   // extname evita falsos positivos/negativos del antiguo slice(-5)
@@ -17,13 +17,13 @@ const fileFilter = (req, file, cb) => {
 
   // Validar MIME y extensión: ambos deben corresponder a un formato permitido.
   if (!allowedTypes.includes(file.mimetype)) {
-    const error = new Error('Formato no permitido. Usá imágenes JPEG, PNG o WEBP.');
+    const error = new Error('Formato no permitido. Usá imágenes JPEG/JFIF, PNG o WEBP.');
     error.status = 400;
     return cb(error, false);
   }
 
   if (!allowedExtensions.includes(extension)) {
-    const error = new Error(`Extensión no permitida (${extension || 'sin extensión'}). Usá JPG, JPEG, PNG o WEBP.`);
+    const error = new Error(`Extensión no permitida (${extension || 'sin extensión'}). Usá JPG, JPEG, JFIF, PNG o WEBP.`);
     error.status = 400;
     return cb(error, false);
   }
