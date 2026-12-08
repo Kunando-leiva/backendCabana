@@ -13,7 +13,7 @@ const fileFilter = (req, file, cb) => {
   // extname evita falsos positivos/negativos del antiguo slice(-5)
   // y trim contempla nombres que llegan con espacios finales.
   const originalName = String(file.originalname || '').trim();
-  const extension = originalName.match(/\\.[^.]+$/)?.[0]?.toLowerCase() || '';
+  const extension = originalName.match(/\.[^.]+$/)?.[0]?.toLowerCase() || '';
 
   // Validar MIME y extensión: ambos deben corresponder a un formato permitido.
   if (!allowedTypes.includes(file.mimetype)) {
